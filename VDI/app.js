@@ -17,6 +17,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
  *  11 Shear       Thread area where applicable, S_A >= 1.1 enforced
  *  12 Slip limit  1.8 for alternating load
  *  13 3D view     Compression cone aligned with the section cut and drawn on the cut face
+ *  14 Torque      Set torque is the middle of the scatter band, not its top
  * ============================================================================
  */
 
@@ -520,8 +521,13 @@ function calculateVDI2230ForBolt(bl, geom, st) {
   // R13: Required Tightening Torque M_A (N*m)
   const D_Km = (dw + dh) / 2;
   const k_M = 0.16 * p + 0.58 * d2 * muG + (D_Km / 2) * muK;
-  // [FIX 01] torque for the applied preload, equal for all bolts
-  const M_A = (F_M * k_M) / 1000;
+  // [FIX 14] Torque with tightening scatter. The preload lands anywhere between F_M / alpha_A
+  //          and F_M, so the wrench is set to the MIDDLE of that band. M_A_max is the ceiling
+  //          (matches VDI Table A1), not a setting. Yield is checked at F_M, slip at F_M / alpha_A.
+  const F_Mnom = (F_M + F_M / alphaA) / 2;
+  const M_A = (F_Mnom * k_M) / 1000;
+  const M_A_max = (F_M * k_M) / 1000;
+  const M_A_min = M_A_max / alphaA;
 
   // Pass/Fail Checks
   const checks = {
@@ -564,7 +570,7 @@ function calculateVDI2230ForBolt(bl, geom, st) {
     R10: { Ap, p_Mmax, S_P },
     R11: { m_eff_min, m_eff: Number(st.meff) || 0, m_ges_min, R_S, evPass },
     R12: { S_G, SGreq, S_A, threadInShear, shearUtil },
-    R13: { M_A, D_Km },
+    R13: { M_A, M_A_min, M_A_max, F_Mnom: F_Mnom / 1000, D_Km },
     checks,
     allPass,
     govRatio
@@ -1177,7 +1183,7 @@ function renderAll() {
     { t: "Bearing S_P (R10)", v: fmt(active.R10.S_P, 2), s: `p ${fmt(active.R10.p_Mmax, 0)} MPa`, ok: active.checks.SP, warn: active.R10.S_P < state.SPmin * 1.15 },
     { t: "Slip S_G (R12)", v: active.R12.S_G > 50 ? ">50" : fmt(active.R12.S_G, 2), s: `Min ≥ ${fmt(active.R12.SGreq, 2)}`, ok: active.checks.SG, warn: active.R12.S_G < active.R12.SGreq * 1.15 },
     { t: "Preload Util (R7)", v: `${fmt(active.R7.util * 100, 1)}%`, s: `req ${fmt(active.R56.F_Mmax, 1)} / ${fmt(active.R7.F_M, 1)} kN`, ok: active.checks.util, warn: active.R7.util > 0.9 },
-    { t: "Torque M_A (R13)", v: `${fmt(active.R13.M_A, 0)} N·m`, s: `F_KR ${fmt(active.R56.F_KRmin, 1)} kN`, neutral: true }
+    { t: "Set torque (R13)", v: `${fmt(active.R13.M_A, 0)} N·m`, s: `band ${fmt(active.R13.M_A_min, 0)}–${fmt(active.R13.M_A_max, 0)}`, neutral: true }
   ];
 
   document.getElementById("kpi-grid").innerHTML = kpis.map(k => {
@@ -1264,7 +1270,7 @@ function renderAll() {
     { c: "R7–R8", t: "Assembly & Yield", rows: [["F_M = F_M,zul", `${fmt(r.R7.F_Mzul, 2)} kN`], ["σ_red,B", `${fmt(r.R8.sigma_redB, 1)} MPa`], ["S_F", fmt(r.R8.S_F, 2)]] },
     { c: "R9–R10", t: "Fatigue & Bearing", rows: [["σ_a / σ_ASV", `${fmt(r.R9.sigma_a, 1)} / ${fmt(r.R9.sigma_ASV, 1)} MPa`], ["p_M,max", `${fmt(r.R10.p_Mmax, 1)} MPa`], ["S_D / S_P", `${r.R9.S_D > 50 ? '>50' : fmt(r.R9.S_D, 2)} / ${fmt(r.R10.S_P, 2)}`]] },
     { c: "R11–R12", t: "Engagement & Slip", rows: [["m_eff / min", state.jointType === "EV" ? `${fmt(r.R11.m_eff, 1)} / ${fmt(r.R11.m_eff_min, 1)} mm` : "N/A (SV)"], ["m_ges,min (+2P)", state.jointType === "EV" ? `${fmt(r.R11.m_ges_min, 1)} mm` : "N/A (SV)"], ["S_G", r.R12.S_G > 50 ? ">50" : fmt(r.R12.S_G, 2)], ["S_A shear", `${r.R12.S_A > 50 ? ">50" : fmt(r.R12.S_A, 2)} (${r.R12.threadInShear ? "thread" : "shank"})`]] },
-    { c: "R13", t: "Assembly Torque", rows: [["D_Km", `${fmt(r.R13.D_Km, 2)} mm`], ["M_A (nom)", `${fmt(r.R13.M_A, 1)} N·m`]] }
+    { c: "R13", t: "Assembly Torque", rows: [["D_Km", `${fmt(r.R13.D_Km, 2)} mm`], ["M_A set (mid-scatter)", `${fmt(r.R13.M_A, 1)} N·m`], ["Scatter band", `${fmt(r.R13.M_A_min, 0)}–${fmt(r.R13.M_A_max, 0)} N·m`], ["F_M min / mid / max", `${fmt(r.R7.F_M / r.R1.alphaA, 1)} / ${fmt(r.R13.F_Mnom, 1)} / ${fmt(r.R7.F_M, 1)} kN`]] }
   ];
   document.getElementById("r-steps-grid").innerHTML = steps.map(s => `
     <div class="bg-slate-950/70 border border-slate-800 rounded p-2.5">
