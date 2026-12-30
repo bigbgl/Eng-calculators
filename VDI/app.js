@@ -1,6 +1,24 @@
-
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/**
+ * ============================================================================
+ * CHANGE LOG - search for "[FIX nn]" to jump to each change
+ *  01 Preload     Checks use the applied preload F_M = F_Mzul (slip/gapping were circular)
+ *  02 Load cycle  Full load range for all bolts, including compression side
+ *  03 Moments     Unresisted moments now fail the joint and raise a warning
+ *  04 Embedding   VDI 2230 Table 5 values, with shear rows
+ *  05 Resilience  Tapped joints use the tapped part's modulus
+ *  06 Load height Moment arm runs to the interface, not the plate top   (ASSUMPTION)
+ *  07 Bolts       ISO 898-1 minimum strengths, shear ratios by class
+ *  08 Materials   p_G and thread shear strengths updated                (CONFIRM A9)
+ *  09 Bearing     Only outer plates are checked
+ *  10 Engagement  Thread-stripping equation replaces the fit            (ASSUMPTION)
+ *  11 Shear       Thread area where applicable, S_A >= 1.1 enforced
+ *  12 Slip limit  1.8 for alternating load
+ *  13 3D view     Compression cone aligned with the section cut and drawn on the cut face
+ * ============================================================================
+ */
 
 /**
  * ============================================================================
@@ -37,21 +55,34 @@ Object.values(ISO_THREADS).forEach(t => {
   t.Ad3 = (Math.PI / 4) * t.d3 * t.d3;
 });
 
+// [FIX 07] ISO 898-1 MINIMUM Rm / Rp0.2 (was nominal). 8.8 is size dependent.
+//          tauRatio = tau_B / Rm per VDI 2230 Table 7.
 const PROP_CLASSES = {
-  "4.6":  { Rm: 400,  Rp02: 240,  Es: 205000, alpha: 11.5e-6 },
-  "5.6":  { Rm: 500,  Rp02: 300,  Es: 205000, alpha: 11.5e-6 },
-  "8.8":  { Rm: 800,  Rp02: 640,  Es: 205000, alpha: 11.5e-6 },
-  "10.9": { Rm: 1000, Rp02: 900,  Es: 205000, alpha: 11.5e-6 },
-  "12.9": { Rm: 1200, Rp02: 1080, Es: 205000, alpha: 11.5e-6 }
+  "4.6":  { Rm: 400,  Rp02: 240,  tauRatio: 0.70, Es: 205000, alpha: 11.5e-6 },
+  "5.6":  { Rm: 500,  Rp02: 300,  tauRatio: 0.70, Es: 205000, alpha: 11.5e-6 },
+  "8.8":  { Rm: 800,  Rp02: 640,  tauRatio: 0.65, Es: 205000, alpha: 11.5e-6, over16: { Rm: 830, Rp02: 660 } },
+  "10.9": { Rm: 1040, Rp02: 940,  tauRatio: 0.62, Es: 205000, alpha: 11.5e-6 },
+  "12.9": { Rm: 1220, Rp02: 1100, tauRatio: 0.60, Es: 205000, alpha: 11.5e-6 }
 };
+function getBoltProps(propClass, d) {
+  const pc = PROP_CLASSES[propClass];
+  return d > 16 && pc.over16 ? { ...pc, ...pc.over16 } : pc;
+}
 
+// ---- Assumptions you may want to change ----
+// [FIX 06] true: zL is measured from the plate top (as drawn). false: from the interface.
+const LOAD_HEIGHT_FROM_PLATE_TOP = true;
+// [FIX 10] ASSUMPTION: real bolt Rm may exceed the minimum; used only for thread stripping.
+const BOLT_RM_OVERSTRENGTH = 1.2;
+
+// [FIX 08] p_G and tau_B (tapped-thread shear strength) updated. Confirm against VDI 2230-1 Table A9.
 const MATERIALS = {
-  S355J2:    { name: "S355J2 Steel",      E: 210000, pG: 490, alpha: 11.5e-6, Rm: 510, color: "#475569" },
-  "42CrMo4": { name: "42CrMo4 Alloy Stl", E: 210000, pG: 850, alpha: 11.5e-6, Rm: 900, color: "#334155" },
-  GJS400:    { name: "EN-GJS-400 Iron",   E: 169000, pG: 500, alpha: 11.5e-6, Rm: 400, color: "#3f3f46" },
-  Al6082:    { name: "Al 6082-T6",        E: 70000,  pG: 350, alpha: 23.4e-6, Rm: 310, color: "#94a3b8" },
-  AISI316L:  { name: "AISI 316L SS",      E: 195000, pG: 350, alpha: 16.0e-6, Rm: 500, color: "#64748b" },
-  Custom:    { name: "Custom Material",   E: 200000, pG: 450, alpha: 12.0e-6, Rm: 450, color: "#52525b" }
+  S355J2:    { name: "S355J2 Steel",      E: 210000, pG: 760,  tauB: 390, alpha: 11.5e-6, Rm: 510, color: "#475569" }, // pG was 490 (= S235)
+  "42CrMo4": { name: "42CrMo4 Alloy Stl", E: 210000, pG: 1070, tauB: 590, alpha: 11.5e-6, Rm: 900, color: "#334155" }, // pG was 850; tauB scaled to Rm 900
+  GJS400:    { name: "EN-GJS-400 Iron",   E: 169000, pG: 600,  tauB: 360, alpha: 10.0e-6, Rm: 400, color: "#3f3f46" }, // pG was 500, alpha was 11.5
+  Al6082:    { name: "Al 6082-T6",        E: 70000,  pG: 350,  tauB: 170, alpha: 23.4e-6, Rm: 310, color: "#94a3b8" }, // tauB: closest listed alloy AlMgSi1 F31
+  AISI316L:  { name: "AISI 316L SS",      E: 195000, pG: 630,  tauB: 410, alpha: 16.0e-6, Rm: 500, color: "#64748b" }, // pG was 350; closest listed grade 1.4401
+  Custom:    { name: "Custom Material",   E: 200000, pG: 450,  tauB: 270, alpha: 12.0e-6, Rm: 450, color: "#52525b" }
 };
 
 /**
@@ -91,8 +122,8 @@ function getDefaultState() {
 
     // Clamped Plate Stack
     layers: [
-      { h: 20, mat: "S355J2", E: 210000, pG: 490, alpha: 11.5e-6, Rm: 510, color: "#475569" },
-      { h: 20, mat: "42CrMo4", E: 210000, pG: 850, alpha: 11.5e-6, Rm: 900, color: "#334155" }
+      { h: 20, mat: "S355J2", E: 210000, pG: 760, alpha: 11.5e-6, Rm: 510, color: "#475569" }, // [FIX 08] pG
+      { h: 20, mat: "42CrMo4", E: 210000, pG: 1070, alpha: 11.5e-6, Rm: 900, color: "#334155" } // [FIX 08] pG
     ],
 
     // Assembly, Friction & Thermal
@@ -217,7 +248,12 @@ function distributeLoads(bolts, geom, st) {
   // Lever arms in meters
   const rx = (st.xL - xc) / 1000;
   const ry = (st.yL - yc) / 1000;
-  const rz = st.zL / 1000;
+  // [FIX 06] moment arm now runs to the lowest clamped interface
+  const armLayers = st.jointType === "EV" ? st.layers : st.layers.slice(0, -1);
+  const zInterface = LOAD_HEIGHT_FROM_PLATE_TOP
+    ? armLayers.reduce((sum, l) => sum + Math.max(1, Number(l.h) || 1), 0)
+    : 0;
+  const rz = (st.zL + zInterface) / 1000;
 
   // Convert Mx, My, Mz from N*m to kN*m
   const Mx_kNm = st.Mx / 1000;
@@ -278,17 +314,28 @@ function distributeLoads(bolts, geom, st) {
     return { id: bt.id, x: bt.x, y: bt.y, FA, Fqx, Fqy, FQ };
   });
 
-  return { Mxc, Myc, Mzc, Ixx, Iyy, Ixy, Ip, boltLoads };
+  // [FIX 03] detect moments that the pattern cannot resist (were silently dropped)
+  const central = st.distModel === "centroidal";
+  const MxLost = central ? Mxc - (a * Ixy + b * Ixx) : 0;
+  const MyLost = central ? Myc + (a * Iyy + b * Ixy) : 0;
+  const MzLost = Ip > 1e-12 ? 0 : Mzc;
+  const momentOK = Math.hypot(MxLost, MyLost, MzLost) < 1e-6;
+
+  return { Mxc, Myc, Mzc, Ixx, Iyy, Ixy, Ip, boltLoads, momentOK };
 }
 
 /**
  * ============================================================================
- * 4. FULL VDI 2230-1 ENGINE (STEPS R1 - R13)
+ * 4. VDI 2230-1 ENGINE (STEPS R1 - R13), CONCENTRIC CLAMPING AND LOADING ONLY
+ *    Not covered: eccentric clamping/loading, bolt bending, prying, one-sided
+ *    opening, limiting size G, and temperature-dependent material properties.
  * ============================================================================
  */
 function calculateVDI2230ForBolt(bl, geom, st) {
   const th = ISO_THREADS[st.boltSize];
-  const pc = PROP_CLASSES[st.propClass];
+  // [FIX 07] size-dependent minimum strengths
+  const pc = getBoltProps(st.propClass, th.d);
+  const Rp02 = pc.Rp02;
   const { d, p, d2, d3, ds, As, Ad, Ad3, dw, dh, wH } = th;
   const DA = geom.DA;
 
@@ -312,7 +359,12 @@ function calculateVDI2230ForBolt(bl, geom, st) {
 
   const FA_N = bl.FA * 1000;
   const FQ_N = bl.FQ * 1000;
+  // [FIX 02] axial load range over one load cycle, valid for tension and compression bolts
   const FKseal_N = st.FKseal * 1000;
+  const alternating = st.dynCycle === "alternating";
+  const pulsating = st.dynCycle === "pulsating";
+  const FA_hi = alternating ? Math.abs(FA_N) : pulsating ? Math.max(0, FA_N) : FA_N;
+  const FA_lo = alternating ? -Math.abs(FA_N) : pulsating ? Math.min(0, FA_N) : FA_N;
 
   // R1: Tightening Factor
   const alphaA = Math.max(1.0, Number(st.alphaA) || 1.6);
@@ -329,7 +381,10 @@ function calculateVDI2230ForBolt(bl, geom, st) {
   const lG = 0.5 * d;
   const lM = st.jointType === "SV" ? 0.4 * d : 0.33 * d;
 
-  const delta_S = (lSK / Ad + ls / Ad + lGew / Ad3 + lG / Ad3 + lM / Ad) / pc.Es;
+  // [FIX 05] tapped joints: engaged-thread term uses the modulus of the tapped part
+  const baseMat = MATERIALS[st.evMat] || MATERIALS.S355J2;
+  const E_M = st.jointType === "EV" ? baseMat.E : pc.Es;
+  const delta_S = (lSK / Ad + ls / Ad + lGew / Ad3 + lG / Ad3) / pc.Es + lM / (Ad * E_M);
 
   const w = st.jointType === "SV" ? 1 : 2;
   const betaL = lK / dw;
@@ -360,12 +415,20 @@ function calculateVDI2230ForBolt(bl, geom, st) {
   const Phi_n = nIntro * Phi_K;
   const F_SA = Phi_n * FA_N;
   const F_PA = (1 - Phi_n) * FA_N;
+  // [FIX 02] cycle limits
+  const F_SA_hi = Phi_n * FA_hi;
+  const F_SA_lo = Phi_n * FA_lo;
+  const F_PA_hi = (1 - Phi_n) * FA_hi;
 
   // R4: Embedding Loss & Thermal Preload Shift
   const nInterfaces = st.layers.length - 1 + (st.useWasher ? (st.jointType === "SV" ? 2 : 1) : 0);
   const Rz = Math.max(1, Number(st.Rz) || 16);
-  // VDI 2230 Table A5 continuous approximation (um -> mm)
-  const fz_um = (Rz < 10 ? 3.0 : Rz <= 40 ? 3.5 : 4.5) + (st.jointType === "SV" ? 2 : 1) * (Rz < 10 ? 2.5 : Rz <= 40 ? 3.0 : 4.0) + nInterfaces * (Rz < 10 ? 1.5 : Rz <= 40 ? 2.0 : 3.5);
+  // [FIX 04] VDI 2230 Table 5 guide values, including the shear rows (um)
+  const sheared = FQ_N > 1;
+  const band = Rz < 10 ? 0 : Rz < 40 ? 1 : 2;
+  const fzHead = (sheared ? [3, 4.5, 6.5] : [2.5, 3, 4])[band];
+  const fzInterface = (sheared ? [2, 2.5, 3.5] : [1.5, 2, 3])[band];
+  const fz_um = 3 + (st.jointType === "SV" ? 2 : 1) * fzHead + nInterfaces * fzInterface;
   const f_Z = fz_um / 1000; // mm
   const F_Z = f_Z / (delta_S + delta_P); // N
 
@@ -373,59 +436,92 @@ function calculateVDI2230ForBolt(bl, geom, st) {
   const dF_Vth = (lK * (alphaP_eff - pc.alpha) * dT) / (delta_S + delta_P); // N
 
   // R5 & R6: Preload Window
-  const F_Mmin = Math.max(500, FK_erf + Math.max(0, F_PA) + F_Z - Math.min(0, dF_Vth));
+  // [FIX 02] uses worst-case tension of the cycle
+  const F_Mmin = Math.max(500, FK_erf + Math.max(0, F_PA_hi) + F_Z - Math.min(0, dF_Vth));
   const F_Mmax = alphaA * F_Mmin;
-  const F_KRmin = F_Mmin - F_Z - F_PA + Math.min(0, dF_Vth);
-  const isGapping = F_KRmin <= 0;
+  // [FIX 01] F_KRmin / isGapping moved below F_Mzul (they were circular here)
 
   // R7: Permissible Assembly Preload F_Mzul (90% Rp0.2 von Mises)
   const muG = Math.max(0.04, Number(st.muG) || 0.14);
   const muK = Math.max(0.04, Number(st.muK) || 0.14);
   const torsionTerm = 1.5 * (d2 / ds) * (p / (Math.PI * d2) + 1.155 * muG);
-  const F_Mzul = (As * 0.9 * pc.Rp02) / Math.sqrt(1 + 3 * torsionTerm * torsionTerm);
+  const F_Mzul = (As * 0.9 * Rp02) / Math.sqrt(1 + 3 * torsionTerm * torsionTerm);
   const util = F_Mmax / F_Mzul;
 
+  // [FIX 01] Applied assembly preload. All bolts are tightened alike to F_Mzul, so every
+  //          check below uses F_M and not the bolt's own minimum requirement F_Mmax.
+  const F_M = F_Mzul;
+  const F_KRmin = F_M / alphaA - F_Z - Math.max(0, F_PA_hi) + Math.min(0, dF_Vth);
+  const isGapping = F_KRmin <= 0;
+
   // R8: Working Stress & Yield Safety S_F
-  const F_Bmax = F_Mmax + Math.max(0, F_SA) + Math.max(0, dF_Vth);
+  // [FIX 01] F_M instead of F_Mmax; [FIX 02] cycle maximum of F_SA
+  const F_Bmax = F_M + Math.max(0, F_SA_hi) + Math.max(0, dF_Vth);
   const sigma_zB = F_Bmax / As;
-  const M_G = F_Mmax * (0.16 * p + 0.58 * d2 * muG);
+  const M_G = F_M * (0.16 * p + 0.58 * d2 * muG); // [FIX 01]
   const Wp = (Math.PI / 16) * Math.pow(ds, 3);
   const tau_max = M_G / Wp;
   const sigma_redB = Math.sqrt(sigma_zB * sigma_zB + 3 * Math.pow(0.5 * tau_max, 2));
-  const S_F = pc.Rp02 / Math.max(0.1, sigma_redB);
+  const S_F = Rp02 / Math.max(0.1, sigma_redB);
 
   // R9: Fatigue Safety S_D
-  let F_SA_min = Math.max(0, F_SA);
-  if (st.dynCycle === "pulsating") F_SA_min = 0;
-  else if (st.dynCycle === "alternating") F_SA_min = -Math.max(0, F_SA);
-  const sigma_a = Math.abs(Math.max(0, F_SA) - F_SA_min) / (2 * As);
+  // [FIX 02] full amplitude, also for compression-side bolts
+  const sigma_a = (F_SA_hi - F_SA_lo) / (2 * As);
   const sigma_ASV = 0.85 * (150 / d + 45);
   const S_D = sigma_a > 0.01 ? sigma_ASV / sigma_a : 99.9;
 
   // R10: Bearing Pressure Safety S_P
   const Ap = (Math.PI / 4) * Math.max(1, dw * dw - dh * dh);
-  const p_Mmax = Math.max(F_Mmax, F_Bmax) / Ap;
-  const S_P = pG_min / Math.max(0.1, p_Mmax);
+  const p_Mmax = Math.max(F_M, F_Bmax) / Ap; // [FIX 01]
+  // [FIX 09] only the plates in contact with head / nut / washer count
+  const pG_first = st.layers[0].pG;
+  const pG_last = st.layers[st.layers.length - 1].pG;
+  const pG_bearing = st.jointType === "SV" ? Math.min(pG_first, pG_last) : pG_first;
+  const S_P = pG_bearing / Math.max(0.1, p_Mmax);
 
   // R11: Minimum Thread Engagement Length (EV)
+  // [FIX 10] VDI 2230 thread-stripping equation (was an unsourced fit).
+  // m_eff is the EFFECTIVE engagement: full threads only. m_ges adds 2P for incomplete threads.
+  // Nominal thread dimensions. C1 = 1 assumes a tapped block with s/d >= 1.9.
   let m_eff_min = 0.8 * d;
+  let R_S = null;
   let evPass = true;
   if (st.jointType === "EV") {
-    const baseMat = MATERIALS[st.evMat] || MATERIALS.S355J2;
-    const Rm_ratio = pc.Rm / Math.max(100, baseMat.Rm);
-    m_eff_min = Math.max(0.8 * d, 0.85 * d * Math.pow(Rm_ratio, 0.85));
+    const tan30 = Math.tan(Math.PI / 6);
+    const D2 = d2, D1 = d - 1.08253 * p, C1 = 1;
+    const nutTerm = p / 2 + (d - D2) * tan30;
+    const boltTerm = p / 2 + (d2 - D1) * tan30;
+    const tauBM = baseMat.tauB, tauBS = pc.tauRatio * pc.Rm;
+    R_S = (tauBM * d * nutTerm) / (tauBS * D1 * boltTerm);
+    const r3 = Math.max(0.4, Math.min(1, R_S));
+    const C3 = 0.728 + 1.769 * r3 - 2.896 * r3 ** 2 + 1.296 * r3 ** 3;
+    const r2 = Math.max(1, Math.min(2.2, R_S));
+    const C2 = 5.594 - 13.682 * r2 + 14.107 * r2 ** 2 - 6.057 * r2 ** 3 + 0.9353 * r2 ** 4;
+    const F_mS = BOLT_RM_OVERSTRENGTH * pc.Rm * As;
+    const mTapped = (F_mS * p) / (C1 * C3 * tauBM * nutTerm * Math.PI * d);
+    const mBolt = (F_mS * p) / (C1 * C2 * tauBS * boltTerm * Math.PI * D1);
+    m_eff_min = Math.max(0.8 * d, mTapped, mBolt); // 0.8d floor kept from the original
     evPass = (Number(st.meff) || 0) >= m_eff_min;
   }
+  const m_ges_min = m_eff_min + 2 * p;
 
   // R12: Slip Safety S_G & Backup Shear
   const S_G = FQ_N > 1 ? (Math.max(0, F_KRmin) * st.muT * qF) / FQ_N : 99.9;
-  const shearUtil = FQ_N / (Ad * 0.6 * pc.Rm);
+  // [FIX 11] thread area when the shear plane is in the thread; tau_B by class; S_A >= 1.1 enforced
+  const shearLayers = st.jointType === "EV" ? st.layers : st.layers.slice(0, -1);
+  const deepestPlane = (st.useWasher ? wH : 0) + shearLayers.reduce((sum, l) => sum + Math.max(1, Number(l.h) || 1), 0);
+  const threadInShear = shearLayers.length > 0 && deepestPlane >= ls;
+  const A_shear = threadInShear ? Ad3 : Ad; // Ad3 is the conservative choice
+  const shearUtil = FQ_N / (A_shear * pc.tauRatio * pc.Rm);
+  const S_A = shearUtil > 1e-6 ? 1 / shearUtil : 99.9;
+  // [FIX 12] slip limit is raised to 1.8 for alternating load
+  const SGreq = alternating ? Math.max(st.SGmin, 1.8) : st.SGmin;
 
   // R13: Required Tightening Torque M_A (N*m)
   const D_Km = (dw + dh) / 2;
   const k_M = 0.16 * p + 0.58 * d2 * muG + (D_Km / 2) * muK;
-  const F_Mnom = (F_Mmin + F_Mmax) / 2;
-  const M_A = (F_Mnom * k_M) / 1000;
+  // [FIX 01] torque for the applied preload, equal for all bolts
+  const M_A = (F_M * k_M) / 1000;
 
   // Pass/Fail Checks
   const checks = {
@@ -433,9 +529,11 @@ function calculateVDI2230ForBolt(bl, geom, st) {
     SF: S_F >= st.SFmin,
     SD: S_D >= st.SDmin,
     SP: S_P >= st.SPmin,
-    SG: FQ_N <= 1 || S_G >= st.SGmin,
+    SG: FQ_N <= 1 || S_G >= SGreq, // [FIX 12]
     gap: !isGapping,
-    ev: evPass
+    ev: evPass,
+    shear: S_A >= 1.1, // [FIX 11]
+    moment: geom.momentOK !== false // [FIX 03]
   };
   const allPass = Object.values(checks).every(Boolean);
 
@@ -445,9 +543,11 @@ function calculateVDI2230ForBolt(bl, geom, st) {
     S_F / st.SFmin,
     S_D / st.SDmin,
     S_P / st.SPmin,
-    FQ_N > 1 ? S_G / st.SGmin : 10,
+    FQ_N > 1 ? S_G / SGreq : 10, // [FIX 12]
     isGapping ? 0 : 10,
-    evPass ? 10 : 0.5
+    evPass ? 10 : 0.5,
+    S_A / 1.1, // [FIX 11]
+    geom.momentOK === false ? 0 : 10 // [FIX 03]
   );
 
   return {
@@ -458,12 +558,12 @@ function calculateVDI2230ForBolt(bl, geom, st) {
     R3: { delta_S, delta_P, Phi_K, Phi_n, F_SA: F_SA / 1000, F_PA: F_PA / 1000 },
     R4: { fz_um, F_Z: F_Z / 1000, dF_Vth: dF_Vth / 1000 },
     R56: { F_Mmin: F_Mmin / 1000, F_Mmax: F_Mmax / 1000, F_KRmin: F_KRmin / 1000, isGapping },
-    R7: { F_Mzul: F_Mzul / 1000, util },
+    R7: { F_Mzul: F_Mzul / 1000, util, F_M: F_M / 1000 },
     R8: { F_Bmax: F_Bmax / 1000, sigma_redB, S_F },
     R9: { sigma_a, sigma_ASV, S_D },
     R10: { Ap, p_Mmax, S_P },
-    R11: { m_eff_min, m_eff: Number(st.meff) || 0, evPass },
-    R12: { S_G, shearUtil },
+    R11: { m_eff_min, m_eff: Number(st.meff) || 0, m_ges_min, R_S, evPass },
+    R12: { S_G, SGreq, S_A, threadInShear, shearUtil },
     R13: { M_A, D_Km },
     checks,
     allPass,
@@ -811,15 +911,15 @@ function rebuild3DScene() {
   if (state.jointType === "SV") {
     // Symmetric double frustum (w=1)
     const halfH = platesH / 2;
-    const cTop = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rMid, halfH, 32, 1, false, 0, Math.PI), coneMat);
+    const cTop = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rMid, halfH, 32, 1, false, Math.PI / 2, Math.PI), coneMat); // [FIX 13] was rotated 90 deg from the cut plane
     cTop.position.y = halfH + halfH / 2;
     sectionGroup.add(cTop);
-    const cBot = new THREE.Mesh(new THREE.CylinderGeometry(rMid, rTop, halfH, 32, 1, false, 0, Math.PI), coneMat);
+    const cBot = new THREE.Mesh(new THREE.CylinderGeometry(rMid, rTop, halfH, 32, 1, false, Math.PI / 2, Math.PI), coneMat); // [FIX 13] was rotated 90 deg from the cut plane
     cBot.position.y = halfH / 2;
     sectionGroup.add(cBot);
   } else {
     // Single frustum (w=2)
-    const cSingle = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rMid, platesH, 32, 1, false, 0, Math.PI), coneMat);
+    const cSingle = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rMid, platesH, 32, 1, false, Math.PI / 2, Math.PI), coneMat); // [FIX 13] was rotated 90 deg from the cut plane
     cSingle.position.y = platesH / 2;
     sectionGroup.add(cSingle);
 
@@ -830,6 +930,20 @@ function rebuild3DScene() {
     baseMesh.position.y = -evH;
     sectionGroup.add(baseMesh);
   }
+
+  // [FIX 13] show the cone outline on the cut face (the half-cone itself sits inside the plates)
+  const rHole = th.dh / 2;
+  const profile = state.jointType === "SV"
+    ? [[rHole, 0], [rTop, 0], [rMid, platesH / 2], [rTop, platesH], [rHole, platesH]]
+    : [[rHole, 0], [rMid, 0], [rTop, platesH], [rHole, platesH]];
+  [1, -1].forEach(side => {
+    const face = new THREE.Shape(profile.map(([x, y]) => new THREE.Vector2(side * x, y)));
+    const faceMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+    const faceMesh = new THREE.Mesh(new THREE.ShapeGeometry(face), faceMat);
+    faceMesh.position.z = 0.3;
+    faceMesh.renderOrder = 2;
+    sectionGroup.add(faceMesh);
+  });
 
   // Update Section HUD values
   document.getElementById("hud-cone-case").textContent = active.geom.coneCase;
@@ -963,7 +1077,9 @@ function renderJointDiagramSVG(res) {
   const plotW = W - padL - padR, plotH = H - padT - padB;
 
   const { delta_S, delta_P, F_SA, F_PA } = res.R3;
-  const { F_Mmax, F_Mmin, F_KRmin } = res.R56;
+  // [FIX 01] diagram shows the applied preload and its minimum F_M / alpha_A
+  const { F_KRmin } = res.R56;
+  const F_Mmax = res.R7.F_M, F_Mmin = res.R7.F_M / res.R1.alphaA;
   const { F_Z } = res.R4;
 
   const fS_max = F_Mmax * 1000 * delta_S;
@@ -1059,8 +1175,8 @@ function renderAll() {
     { t: "Yield S_F (R8)", v: fmt(active.R8.S_F, 2), s: `Min ≥ ${fmt(state.SFmin, 2)}`, ok: active.checks.SF, warn: active.R8.S_F < state.SFmin * 1.15 },
     { t: "Fatigue S_D (R9)", v: active.R9.S_D > 50 ? ">50" : fmt(active.R9.S_D, 2), s: `Min ≥ ${fmt(state.SDmin, 2)}`, ok: active.checks.SD, warn: active.R9.S_D < state.SDmin * 1.15 },
     { t: "Bearing S_P (R10)", v: fmt(active.R10.S_P, 2), s: `p ${fmt(active.R10.p_Mmax, 0)} MPa`, ok: active.checks.SP, warn: active.R10.S_P < state.SPmin * 1.15 },
-    { t: "Slip S_G (R12)", v: active.R12.S_G > 50 ? ">50" : fmt(active.R12.S_G, 2), s: `Min ≥ ${fmt(state.SGmin, 2)}`, ok: active.checks.SG, warn: active.R12.S_G < state.SGmin * 1.15 },
-    { t: "Preload Util (R7)", v: `${fmt(active.R7.util * 100, 1)}%`, s: `F_Mmax ${fmt(active.R56.F_Mmax, 1)} kN`, ok: active.checks.util, warn: active.R7.util > 0.9 },
+    { t: "Slip S_G (R12)", v: active.R12.S_G > 50 ? ">50" : fmt(active.R12.S_G, 2), s: `Min ≥ ${fmt(active.R12.SGreq, 2)}`, ok: active.checks.SG, warn: active.R12.S_G < active.R12.SGreq * 1.15 },
+    { t: "Preload Util (R7)", v: `${fmt(active.R7.util * 100, 1)}%`, s: `req ${fmt(active.R56.F_Mmax, 1)} / ${fmt(active.R7.F_M, 1)} kN`, ok: active.checks.util, warn: active.R7.util > 0.9 },
     { t: "Torque M_A (R13)", v: `${fmt(active.R13.M_A, 0)} N·m`, s: `F_KR ${fmt(active.R56.F_KRmin, 1)} kN`, neutral: true }
   ];
 
@@ -1093,6 +1209,12 @@ function renderAll() {
   if (overUtil.length) warns.push(`Required F_Mmax exceeds permissible assembly preload F_Mzul at Bolt(s) ${overUtil.join(", ")}. Upsize bolt or reduce α_A.`);
   if (Number.isFinite(geom.sMin) && geom.sMin < 2.5 * active.geom.d) warns.push(`Bolt spacing s_min = ${fmt(geom.sMin, 1)} mm < 2.5·d (${fmt(2.5 * active.geom.d, 1)} mm).`);
   if (state.jointType === "EV" && !active.R11.evPass) warns.push(`Tapped engagement m_eff = ${fmt(active.R11.m_eff, 1)} mm < required m_eff,min = ${fmt(active.R11.m_eff_min, 1)} mm.`);
+  // [FIX 03] [FIX 11] [FIX 09] additional warnings
+  if (!dist.momentOK) warns.push("The bolt pattern cannot resist part of the applied moment. Results are not valid.");
+  const shearFail = boltResults.filter(r => !r.checks.shear).map(r => `#${r.bl.id}`);
+  if (shearFail.length) warns.push(`Bolt shear safety S_A < 1.1 at Bolt(s) ${shearFail.join(", ")}.`);
+  const bearFail = boltResults.filter(r => !r.checks.SP).map(r => `#${r.bl.id}`);
+  if (bearFail.length) warns.push(`Bearing pressure exceeds the limit at Bolt(s) ${bearFail.join(", ")}. Use a larger bearing area, a stronger plate or a lower preload.`);
 
   const wBox = document.getElementById("warning-box");
   if (warns.length) {
@@ -1139,9 +1261,9 @@ function renderAll() {
     { c: "R3", t: "Resiliences & Φ_n", rows: [["δ_S", `${fmtSci(r.R3.delta_S)} mm/N`], ["δ_P", `${fmtSci(r.R3.delta_P)} mm/N`], ["Φ_K / Φ_n", `${fmt(r.R3.Phi_K, 3)} / ${fmt(r.R3.Phi_n, 3)}`]] },
     { c: "R4", t: "Embedding & Thermal", rows: [["f_Z / F_Z", `${fmt(r.R4.fz_um, 1)} µm / ${fmt(r.R4.F_Z, 2)} kN`], ["ΔF_V,th", `${fmt(r.R4.dF_Vth, 2)} kN`]] },
     { c: "R5–R6", t: "Preload Window", rows: [["F_M,min", `${fmt(r.R56.F_Mmin, 2)} kN`], ["F_M,max", `${fmt(r.R56.F_Mmax, 2)} kN`], ["F_KR,min", `${fmt(r.R56.F_KRmin, 2)} kN`]] },
-    { c: "R7–R8", t: "Assembly & Yield", rows: [["F_M,zul", `${fmt(r.R7.F_Mzul, 2)} kN`], ["σ_red,B", `${fmt(r.R8.sigma_redB, 1)} MPa`], ["S_F", fmt(r.R8.S_F, 2)]] },
+    { c: "R7–R8", t: "Assembly & Yield", rows: [["F_M = F_M,zul", `${fmt(r.R7.F_Mzul, 2)} kN`], ["σ_red,B", `${fmt(r.R8.sigma_redB, 1)} MPa`], ["S_F", fmt(r.R8.S_F, 2)]] },
     { c: "R9–R10", t: "Fatigue & Bearing", rows: [["σ_a / σ_ASV", `${fmt(r.R9.sigma_a, 1)} / ${fmt(r.R9.sigma_ASV, 1)} MPa`], ["p_M,max", `${fmt(r.R10.p_Mmax, 1)} MPa`], ["S_D / S_P", `${r.R9.S_D > 50 ? '>50' : fmt(r.R9.S_D, 2)} / ${fmt(r.R10.S_P, 2)}`]] },
-    { c: "R11–R12", t: "Engagement & Slip", rows: [["m_eff / min", state.jointType === "EV" ? `${fmt(r.R11.m_eff, 1)} / ${fmt(r.R11.m_eff_min, 1)} mm` : "N/A (SV)"], ["S_G", r.R12.S_G > 50 ? ">50" : fmt(r.R12.S_G, 2)], ["Backup Shear", `${fmt(r.R12.shearUtil * 100, 1)}%`]] },
+    { c: "R11–R12", t: "Engagement & Slip", rows: [["m_eff / min", state.jointType === "EV" ? `${fmt(r.R11.m_eff, 1)} / ${fmt(r.R11.m_eff_min, 1)} mm` : "N/A (SV)"], ["m_ges,min (+2P)", state.jointType === "EV" ? `${fmt(r.R11.m_ges_min, 1)} mm` : "N/A (SV)"], ["S_G", r.R12.S_G > 50 ? ">50" : fmt(r.R12.S_G, 2)], ["S_A shear", `${r.R12.S_A > 50 ? ">50" : fmt(r.R12.S_A, 2)} (${r.R12.threadInShear ? "thread" : "shank"})`]] },
     { c: "R13", t: "Assembly Torque", rows: [["D_Km", `${fmt(r.R13.D_Km, 2)} mm`], ["M_A (nom)", `${fmt(r.R13.M_A, 1)} N·m`]] }
   ];
   document.getElementById("r-steps-grid").innerHTML = steps.map(s => `
@@ -1164,7 +1286,7 @@ function runCalculation() {
   const bolts = generateBolts(state);
   const geom = computePatternGeometry(bolts, state);
   const dist = distributeLoads(bolts, geom, state);
-  const boltResults = dist.boltLoads.map(bl => calculateVDI2230ForBolt(bl, geom, state));
+  const boltResults = dist.boltLoads.map(bl => calculateVDI2230ForBolt(bl, { ...geom, momentOK: dist.momentOK }, state)); // [FIX 03]
 
   let criticalIdx = 0, minGov = Infinity;
   boltResults.forEach((r, i) => {
@@ -1346,7 +1468,7 @@ function initApp() {
     runCalculation();
   });
   document.getElementById("btn-add-layer").addEventListener("click", () => {
-    state.layers.push({ h: 15, mat: "S355J2", E: 210000, pG: 490, alpha: 11.5e-6, Rm: 510, color: "#475569" });
+    state.layers.push({ h: 15, mat: "S355J2", E: 210000, pG: 760, alpha: 11.5e-6, Rm: 510, color: "#475569" }); // [FIX 08] pG
     renderLayersUI();
     runCalculation();
   });
@@ -1424,6 +1546,11 @@ function initApp() {
     reader.onload = ev => {
       try {
         state = { ...getDefaultState(), ...JSON.parse(ev.target.result) };
+        // [FIX 08] old saves carry the old p_G values: refresh every library material
+        state.layers.forEach(l => {
+          const m = MATERIALS[l.mat];
+          if (m && l.mat !== "Custom") Object.assign(l, { E: m.E, pG: m.pG, alpha: m.alpha, Rm: m.Rm, color: m.color });
+        });
         syncInputsFromState();
         runCalculation();
         setCameraPreset("iso");
