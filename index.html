@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Engineering Calculators — 3D CAE Hub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #0b1120;
+      color: #e2e8f0;
+      background-image:
+        radial-gradient(circle at 20% 15%, rgba(6, 182, 212, 0.08), transparent 40%),
+        radial-gradient(circle at 80% 85%, rgba(16, 185, 129, 0.07), transparent 40%);
+    }
+    .font-mono-num { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+    .grid-bg {
+      background-size: 32px 32px;
+      background-image:
+        linear-gradient(to right, rgba(51, 65, 85, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(51, 65, 85, 0.25) 1px, transparent 1px);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col grid-bg selection:bg-cyan-500/30">
+
+  <main class="flex-1 flex flex-col items-center justify-center px-4 py-12">
+    <div class="w-full max-w-4xl">
+
+      <!-- Header -->
+      <header class="mb-10 text-center sm:text-left">
+        <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-slate-900/90 border border-slate-700/80 text-[11px] font-mono-num text-cyan-400 mb-4">
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          3D CAE WORKBENCH HUB
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-slate-100">
+          Mechanical Engineering Tools
+        </h1>
+        <p class="mt-2 text-sm sm:text-base text-slate-400 max-w-2xl">
+          Select a calculator below. Both run locally in the browser with live 3D CAD visualization and print-ready PDF reports.
+        </p>
+      </header>
+
+      <!-- Tool Selection Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+
+        <!-- Card 1: VDI 2230-1 -->
+        <a href="vdi_2230_1_multi_bolt_joint_calculator.html"
+           class="group relative flex flex-col justify-between bg-slate-900/85 hover:bg-slate-900 border border-slate-800 hover:border-cyan-500/60 rounded-xl p-6 transition-all duration-200 shadow-lg hover:shadow-cyan-500/10">
+          <div>
+            <div class="flex items-center justify-between mb-4">
+              <div class="w-11 h-11 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center font-mono-num font-bold text-slate-950 text-sm shadow-lg shadow-cyan-500/20">
+                VDI
+              </div>
+              <span class="text-[11px] font-mono-num px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700">
+                ISO 261 / 898-1
+              </span>
+            </div>
+            <h2 class="text-lg font-bold text-slate-100 group-hover:text-cyan-300 transition-colors">
+              VDI 2230-1 Multi-Bolt Joint Calculator
+            </h2>
+            <p class="mt-2 text-xs sm:text-sm text-slate-400 leading-relaxed">
+              Rigid-body 3D load distribution across rectangular, circular, or custom bolt patterns with full R1–R13 verification, Verspannungsschaubild, and cutaway deformation cones.
+            </p>
+          </div>
+          <div class="mt-6 pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs">
+            <span class="font-mono-num text-slate-500">Three.js • JSON Save/Load • PDF</span>
+            <span class="font-semibold text-cyan-400 group-hover:translate-x-1 transition-transform">
+              Open &rarr;
+            </span>
+          </div>
+        </a>
+
+        <!-- Card 2: HydroCAD PRO -->
+        <a href="hydraulic_cylinder_engineering_calculator.html"
+           class="group relative flex flex-col justify-between bg-slate-900/85 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/60 rounded-xl p-6 transition-all duration-200 shadow-lg hover:shadow-emerald-500/10">
+          <div>
+            <div class="flex items-center justify-between mb-4">
+              <div class="w-11 h-11 rounded-lg bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center text-slate-950 shadow-lg shadow-emerald-500/20">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <rect x="3" y="7" width="12" height="10" rx="1.5" />
+                  <path d="M15 12h6M21 9v6M7 7v10" />
+                </svg>
+              </div>
+              <span class="text-[11px] font-mono-num px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
+                Push / Pull / Both
+              </span>
+            </div>
+            <h2 class="text-lg font-bold text-slate-100 group-hover:text-emerald-300 transition-colors">
+              HydroCAD PRO — Hydraulic Cylinder
+            </h2>
+            <p class="mt-2 text-xs sm:text-sm text-slate-400 leading-relaxed">
+              Force, speed, and regenerative extend sizing paired with system bulk modulus, entrained air dynamics, Euler/Johnson buckling, and Lamé barrel stress checks.
+            </p>
+          </div>
+          <div class="mt-6 pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs">
+            <span class="font-mono-num text-slate-500">Three.js • Cutaway • A4 Report</span>
+            <span class="font-semibold text-emerald-400 group-hover:translate-x-1 transition-transform">
+              Open &rarr;
+            </span>
+          </div>
+        </a>
+
+      </div>
+
+      <!-- Footer -->
+      <footer class="mt-10 text-center text-xs text-slate-500 font-mono-num">
+        Static client-side tools &bull; No data leaves your browser
+      </footer>
+    </div>
+  </main>
+
+</body>
+</html>
