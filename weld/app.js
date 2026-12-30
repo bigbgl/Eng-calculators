@@ -18,7 +18,11 @@ function getSegments(pattern, B, H, D) {
     const ds = len / steps;
     for (let i = 0; i < steps; i++) {
       const f = (i + 0.5) / steps;
-      segs.push({ x: x1 + dx * f, y: y1 + dy * f, ds, tx, ty, nx, ny, x1: x1 + dx * (i / steps), y1: y1 + dy * (i / steps), x2: x1 + dx * ((i + 1) / steps), y2: y1 + dy * ((i + 1) / steps) });
+      segs.push({
+        x: x1 + dx * f, y: y1 + dy * f, ds, tx, ty, nx, ny,
+        x1: x1 + dx * (i / steps), y1: y1 + dy * (i / steps),
+        x2: x1 + dx * ((i + 1) / steps), y2: y1 + dy * ((i + 1) / steps)
+      });
     }
   };
 
@@ -108,7 +112,6 @@ function calculate() {
     const vPar = vx * s.tx + vy * s.ty;
     const vPerp = vx * s.nx + vy * s.ny;
 
-    // 45-degree throat projection (check conservative sign combination)
     const sPerp = (nz + vPerp) / Math.SQRT2;
     const tPerp = (nz - vPerp) / Math.SQRT2;
     const tPar = vPar;
@@ -119,12 +122,17 @@ function calculate() {
     const util = Math.max(uComb, uNorm);
 
     s.util = util; s.sv = sv; s.sPerp = sPerp; s.tPerp = tPerp; s.tPar = tPar;
-    s.gov = uComb >= uNorm ? 'Combined (EC3)' : 'Normal σ⊥ (EC3)';
+    s.gov = uComb >= uNorm ? 'Combined (EC3 - UNFINISHED)' : 'Normal σ⊥ (EC3 - UNFINISHED)';
     if (!crit || util > crit.util) crit = s;
   });
 
   const pass = crit.util <= 1.0;
   const aReq = a * crit.util;
+
+  // Filler material calculation (45-deg fillet: area = a^2, density = 7.85 g/cm^3)
+  const volCm3 = (a * a * Ltot) / 1000;
+  const massG = volCm3 * 7.85;
+  const massStr = massG >= 1000 ? `${(massG / 1000).toFixed(2)} kg` : `${massG.toFixed(0)} g`;
 
   // Update KPIs
   $('out-util').textContent = `${(crit.util * 100).toFixed(1)}%`;
@@ -148,13 +156,14 @@ function calculate() {
   $('out-Ixy').textContent = `${(Ixx / 1e4).toFixed(1)} / ${(Iyy / 1e4).toFixed(1)} cm⁴`;
   $('out-Ip').textContent = `${(Ip / 1e4).toFixed(1)} cm⁴`;
   $('out-snlim').textContent = `${limNorm.toFixed(0)} MPa`;
+  $('out-filler').textContent = `${massStr} (${volCm3.toFixed(1)} cm³)`;
 
-  renderSVG(segs, crit, xc, yc);
+  renderSVG(segs, crit, xc, yc, pattern, B, H, D);
 }
 
-function renderSVG(segs, crit, xc, yc) {
+function renderSVG(segs, crit, xc, yc, pattern, B, H, D) {
   const svg = $('svg-weld');
-  const W = 520, H = 320, pad = 44;
+  const W = 520, Hsvg = 320, pad = 54;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   segs.forEach(s => {
     minX = Math.min(minX, s.x1, s.x2); maxX = Math.max(maxX, s.x1, s.x2);
@@ -162,26 +171,79 @@ function renderSVG(segs, crit, xc, yc) {
   });
   const spanX = Math.max(10, maxX - minX);
   const spanY = Math.max(10, maxY - minY);
-  const scale = Math.min((W - 2 * pad) / spanX, (H - 2 * pad) / spanY);
+  const scale = Math.min((W - 2 * pad) / spanX, (Hsvg - 2 * pad) / spanY);
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
 
   const px = (x) => W / 2 + (x - cx) * scale;
-  const py = (y) => H / 2 - (y - cy) * scale;
+  const py = (y) => Hsvg / 2 - (y - cy) * scale;
 
   let html = `
+    <defs>
+      <marker id="dim-arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+        <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#64748b" />
+      </marker>
+      <marker id="axis-x" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+        <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#f43f5e" />
+      </marker>
+      <marker id="axis-y" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+        <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#10b981" />
+      </marker>
+    </defs>
+
+    <!-- Centroid Crosshair -->
     <line x1="${px(xc) - 10}" y1="${py(yc)}" x2="${px(xc) + 10}" y2="${py(yc)}" stroke="#475569" stroke-width="1"/>
     <line x1="${px(xc)}" y1="${py(yc) - 10}" x2="${px(xc)}" y2="${py(yc) + 10}" stroke="#475569" stroke-width="1"/>
     <text x="${px(xc) + 8}" y="${py(yc) - 6}" fill="#64748b" font-size="9" font-family="JetBrains Mono">CG</text>
   `;
 
+  // Dimension indicators (B & H for rect/parallel/cshape, D for circle)
+  const xL = px(minX), xR = px(maxX), yT = py(maxY), yB = py(minY);
+  if (pattern !== 'circle') {
+    const dimY = yB + 22;
+    const dimX = xL - 22;
+    html += `
+      <!-- Width B indicator -->
+      <line x1="${xL}" y1="${yB + 6}" x2="${xL}" y2="${dimY + 5}" stroke="#334155" stroke-width="1" stroke-dasharray="2,2"/>
+      <line x1="${xR}" y1="${yB + 6}" x2="${xR}" y2="${dimY + 5}" stroke="#334155" stroke-width="1" stroke-dasharray="2,2"/>
+      <line x1="${xL + 3}" y1="${dimY}" x2="${xR - 3}" y2="${dimY}" stroke="#64748b" stroke-width="1.2" marker-start="url(#dim-arrow)" marker-end="url(#dim-arrow)"/>
+      <text x="${(xL + xR) / 2}" y="${dimY + 13}" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="JetBrains Mono">B = ${B} mm</text>
+
+      <!-- Height H indicator -->
+      <line x1="${xL - 6}" y1="${yT}" x2="${dimX - 5}" y2="${yT}" stroke="#334155" stroke-width="1" stroke-dasharray="2,2"/>
+      <line x1="${xL - 6}" y1="${yB}" x2="${dimX - 5}" y2="${yB}" stroke="#334155" stroke-width="1" stroke-dasharray="2,2"/>
+      <line x1="${dimX}" y1="${yT + 3}" x2="${dimX}" y2="${yB - 3}" stroke="#64748b" stroke-width="1.2" marker-start="url(#dim-arrow)" marker-end="url(#dim-arrow)"/>
+      <text x="${dimX - 8}" y="${(yT + yB) / 2}" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="JetBrains Mono" transform="rotate(-90 ${dimX - 8} ${(yT + yB) / 2})">H = ${H} mm</text>
+    `;
+  } else {
+    const dimY = yB + 22;
+    html += `
+      <line x1="${xL + 3}" y1="${dimY}" x2="${xR - 3}" y2="${dimY}" stroke="#64748b" stroke-width="1.2" marker-start="url(#dim-arrow)" marker-end="url(#dim-arrow)"/>
+      <text x="${(xL + xR) / 2}" y="${dimY + 13}" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="JetBrains Mono">Ø D = ${D} mm</text>
+    `;
+  }
+
+  // Weld Segments
   segs.forEach(s => {
     html += `<line x1="${px(s.x1).toFixed(1)}" y1="${py(s.y1).toFixed(1)}" x2="${px(s.x2).toFixed(1)}" y2="${py(s.y2).toFixed(1)}" stroke="${utilColor(s.util)}" stroke-width="7" stroke-linecap="round"/>`;
   });
 
+  // Critical Point Marker
   html += `
     <circle cx="${px(crit.x)}" cy="${py(crit.y)}" r="7" fill="none" stroke="#ffffff" stroke-width="2"/>
     <circle cx="${px(crit.x)}" cy="${py(crit.y)}" r="3" fill="#f43f5e"/>
     <text x="${px(crit.x) + 10}" y="${py(crit.y) - 8}" fill="#f8fafc" font-size="10" font-weight="700" font-family="JetBrains Mono">CRIT ${(crit.util * 100).toFixed(0)}%</text>
+  `;
+
+  // Coordinate System Triad (Bottom-Left)
+  const ox = 30, oy = Hsvg - 26;
+  html += `
+    <g>
+      <line x1="${ox}" y1="${oy}" x2="${ox + 28}" y2="${oy}" stroke="#f43f5e" stroke-width="1.8" marker-end="url(#axis-x)"/>
+      <line x1="${ox}" y1="${oy}" x2="${ox}" y2="${oy - 28}" stroke="#10b981" stroke-width="1.8" marker-end="url(#axis-y)"/>
+      <circle cx="${ox}" cy="${oy}" r="2.2" fill="#94a3b8"/>
+      <text x="${ox + 34}" y="${oy + 3}" fill="#f43f5e" font-size="10" font-weight="700" font-family="JetBrains Mono">X</text>
+      <text x="${ox - 3}" y="${oy - 34}" fill="#10b981" font-size="10" font-weight="700" font-family="JetBrains Mono">Y</text>
+    </g>
   `;
 
   svg.innerHTML = html;
