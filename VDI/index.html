@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VDI 2230-1 Multi-Bolt Joint Calculator — 3D CAE Workbench</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background-color: #0b1120;
+      color: #e2e8f0;
+    }
+    .font-mono-num {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+    /* Custom dark CAD scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+    /* Compact CAE Inputs */
+    .cae-input, .cae-select {
+      width: 100%;
+      padding: 0.3rem 0.45rem;
+      font-size: 0.75rem;
+      font-family: var(--font-mono);
+      background-color: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 0.375rem;
+      color: #f1f5f9;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .cae-select { font-family: var(--font-sans); }
+    .cae-input:focus, .cae-select:focus {
+      outline: none;
+      border-color: #06b6d4;
+      box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.2);
+    }
+    .cae-input:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .cae-label {
+      display: block;
+      font-size: 0.65rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #94a3b8;
+      margin-bottom: 0.18rem;
+    }
+
+    /* Collapsible sidebar details */
+    details.cae-section {
+      background-color: #111827;
+      border: 1px solid #1e293b;
+      border-radius: 0.5rem;
+      overflow: hidden;
+    }
+    details.cae-section > summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 0.6rem 0.75rem;
+      background-color: #162033;
+      border-bottom: 1px solid transparent;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #cbd5e1;
+      user-select: none;
+    }
+    details.cae-section[open] > summary {
+      border-bottom-color: #1e293b;
+      color: #f8fafc;
+    }
+    details.cae-section > summary::-webkit-details-marker { display: none; }
+    details.cae-section[open] > summary .chev { transform: rotate(180deg); }
+    .chev { transition: transform 0.15s ease; }
+
+    /* 3D Bolt projected badge */
+    .bolt-3d-badge {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      color: #f8fafc;
+      white-space: nowrap;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+    }
+    .bolt-3d-badge.selected {
+      background: rgba(6, 182, 212, 0.92);
+      border-color: #cffafe;
+      color: #083344;
+    }
+    .bolt-3d-badge.critical {
+      border-color: #f43f5e;
+      color: #fda4af;
+    }
+
+    /* Print Stylesheet */
+    @media print {
+      body { background: #ffffff !important; color: #0f172a !important; font-size: 9.5pt; }
+      .no-print { display: none !important; }
+      .print-only { display: block !important; }
+      .print-full { width: 100% !important; max-width: 100% !important; }
+      .print-card { background: #ffffff !important; border: 1px solid #cbd5e1 !important; color: #0f172a !important; break-inside: avoid; }
+      .print-text-dark { color: #0f172a !important; }
+      #r-steps-body { display: block !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-cyan-500/30">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 no-print pointer-events-none"></div>
+
+  <!-- Top CAE Header -->
+  <header class="bg-slate-950/95 backdrop-blur border-b border-slate-800 sticky top-0 z-40">
+    <div class="max-w-[1800px] mx-auto px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <a href="../index.html" title="Back to Home" class="no-print px-2 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 rounded-md transition flex items-center gap-1">
+  &larr; Home
+</a>
+        <div class="w-8 h-8 rounded-md bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center font-mono-num font-bold text-slate-950 text-xs shadow-lg shadow-cyan-500/20">
+          VDI
+        </div>
+        <div>
+          <h1 class="text-sm font-bold tracking-tight text-slate-100 leading-tight">
+            VDI 2230-1 Multi-Bolt Joint Calculator
+          </h1>
+          <p class="text-[10px] text-slate-400 font-mono-num">
+            3D CAE Workbench &bull; Rigid-Body Load Distribution &bull; Full R1–R13 &bull; ISO 261/898-1
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1.5 no-print">
+        <button id="btn-jump-critical-top" class="px-2.5 py-1.5 text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/40 rounded-md transition flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
+          <span>Critical: <strong id="top-crit-lbl" class="font-mono-num">#1</strong></span>
+        </button>
+        <button id="btn-reset-example" class="px-2.5 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 rounded-md transition">
+          Reset Example
+        </button>
+        <button id="btn-save-json" class="px-2.5 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 rounded-md transition">
+          Save JSON
+        </button>
+        <label class="px-2.5 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 rounded-md transition cursor-pointer">
+          Load JSON
+          <input type="file" id="input-load-json" accept=".json" class="hidden">
+        </label>
+        <button id="btn-print" class="px-3 py-1.5 text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-slate-950 rounded-md shadow-sm transition flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6v-8z"/></svg>
+          Print / PDF
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workbench Grid -->
+  <div class="max-w-[1800px] w-full mx-auto flex-1 flex flex-col lg:flex-row">
+
+    <!-- LEFT SCROLLABLE INPUT SIDEBAR -->
+    <aside class="w-full lg:w-[360px] xl:w-[390px] shrink-0 border-r border-slate-800/80 bg-slate-950/60 p-3 space-y-2.5 lg:h-[calc(100vh-49px)] lg:overflow-y-auto no-print">
+
+      <!-- 1. MULTI-BOLT PATTERN -->
+      <details class="cae-section" open>
+        <summary>
+          <span>1. Multi-Bolt Pattern</span>
+          <div class="flex items-center gap-2">
+            <span id="badge-bolt-count" class="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-cyan-400">8 bolts</span>
+            <svg class="w-3.5 h-3.5 chev text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </div>
+        </summary>
+        <div class="p-3 space-y-3">
+          <div class="grid grid-cols-3 gap-1">
+            <button type="button" data-pattern="rect" class="pattern-mode-btn py-1.5 text-[11px] font-semibold rounded border">Rect Grid</button>
+            <button type="button" data-pattern="circle" class="pattern-mode-btn py-1.5 text-[11px] font-semibold rounded border">Bolt Circle</button>
+            <button type="button" data-pattern="custom" class="pattern-mode-btn py-1.5 text-[11px] font-semibold rounded border">Custom (x,y)</button>
+          </div>
+
+          <!-- Rect Grid -->
+          <div id="panel-pattern-rect" class="grid grid-cols-2 gap-2">
+            <div><label class="cae-label">Cols nx</label><input id="in-nx" type="number" min="1" max="12" step="1" class="cae-input"></div>
+            <div><label class="cae-label">Rows ny</label><input id="in-ny" type="number" min="1" max="12" step="1" class="cae-input"></div>
+            <div><label class="cae-label">Pitch px (mm)</label><input id="in-px" type="number" min="10" step="5" class="cae-input"></div>
+            <div><label class="cae-label">Pitch py (mm)</label><input id="in-py" type="number" min="10" step="5" class="cae-input"></div>
+          </div>
+
+          <!-- Bolt Circle -->
+          <div id="panel-pattern-circle" class="hidden grid grid-cols-3 gap-2">
+            <div><label class="cae-label">Count N</label><input id="in-ncirc" type="number" min="2" max="36" step="1" class="cae-input"></div>
+            <div><label class="cae-label">PCD (mm)</label><input id="in-pcd" type="number" min="20" step="10" class="cae-input"></div>
+            <div><label class="cae-label">Start (°)</label><input id="in-startAngle" type="number" step="5" class="cae-input"></div>
+          </div>
+
+          <!-- Custom Table -->
+          <div id="panel-pattern-custom" class="hidden space-y-2">
+            <div class="max-h-36 overflow-y-auto border border-slate-800 rounded bg-slate-950">
+              <table class="w-full text-[11px]">
+                <thead class="bg-slate-900 text-slate-400 sticky top-0">
+                  <tr><th class="py-1 px-2 text-left">#</th><th class="py-1 px-1 text-left">x (mm)</th><th class="py-1 px-1 text-left">y (mm)</th><th class="py-1 px-2"></th></tr>
+                </thead>
+                <tbody id="custom-bolt-tbody" class="divide-y divide-slate-800/70 font-mono-num"></tbody>
+              </table>
+            </div>
+            <button type="button" id="btn-add-bolt" class="w-full py-1 text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded border border-slate-700 transition">+ Add Bolt</button>
+          </div>
+
+          <!-- Plate Footprint -->
+          <div class="pt-2 border-t border-slate-800/80 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="cae-label mb-0">Plate Footprint (mm)</span>
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                <input type="checkbox" id="in-autoFootprint" class="rounded bg-slate-900 border-slate-600 text-cyan-500">
+                Auto-Fit
+              </label>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="cae-label">Width W (mm)</label><input id="in-plateW" type="number" min="20" step="10" class="cae-input"></div>
+              <div><label class="cae-label">Depth D (mm)</label><input id="in-plateD" type="number" min="20" step="10" class="cae-input"></div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- 2. EXTERNAL 3D LOADS & DISTRIBUTION -->
+      <details class="cae-section" open>
+        <summary>
+          <span>2. External 3D Loads &amp; Model</span>
+          <svg class="w-3.5 h-3.5 chev text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="p-3 space-y-2.5">
+          <div class="grid grid-cols-3 gap-2">
+            <div><label class="cae-label">Fx Shear (kN)</label><input id="in-Fx" type="number" step="1" class="cae-input"></div>
+            <div><label class="cae-label">Fy Shear (kN)</label><input id="in-Fy" type="number" step="1" class="cae-input"></div>
+            <div><label class="cae-label" title="+Fz = Tension">Fz Axial (kN)</label><input id="in-Fz" type="number" step="1" class="cae-input"></div>
+            <div><label class="cae-label">Mx (N&middot;m)</label><input id="in-Mx" type="number" step="500" class="cae-input"></div>
+            <div><label class="cae-label">My (N&middot;m)</label><input id="in-My" type="number" step="500" class="cae-input"></div>
+            <div><label class="cae-label">Mz Tors (N&middot;m)</label><input id="in-Mz" type="number" step="500" class="cae-input"></div>
+          </div>
+
+          <div class="bg-slate-950/70 p-2 rounded border border-slate-800">
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Load Application Point (mm)</div>
+            <div class="grid grid-cols-3 gap-2">
+              <div><label class="cae-label">x_L</label><input id="in-xL" type="number" step="5" class="cae-input"></div>
+              <div><label class="cae-label">y_L</label><input id="in-yL" type="number" step="5" class="cae-input"></div>
+              <div><label class="cae-label">z_L</label><input id="in-zL" type="number" step="5" class="cae-input"></div>
+            </div>
+          </div>
+
+          <div>
+            <label class="cae-label">Overturning Distribution Model</label>
+            <select id="in-distModel" class="cae-select">
+              <option value="centroidal">Centroidal Preloaded Rigid Flange (2&times;2 Inertia)</option>
+              <option value="pivot">Conservative Flange-Edge Pivot (Tipping)</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="cae-label">Load Intro Factor n</label>
+              <input id="in-loadIntroN" type="number" min="0.1" max="1.0" step="0.05" class="cae-input">
+            </div>
+            <div>
+              <label class="cae-label">Cyclic Load (R9)</label>
+              <select id="in-dynCycle" class="cae-select">
+                <option value="pulsating">Pulsating (0 to F_A)</option>
+                <option value="alternating">Alternating (-F_A to +F_A)</option>
+                <option value="static">Static (0% Dyn)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- 3. BOLT & THREAD SPECIFICATION -->
+      <details class="cae-section" open>
+        <summary>
+          <span>3. Bolt &amp; Thread Spec (ISO)</span>
+          <svg class="w-3.5 h-3.5 chev text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="p-3 space-y-2.5">
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="cae-label">ISO Metric Thread</label>
+              <select id="in-boltSize" class="cae-select font-mono-num"></select>
+            </div>
+            <div>
+              <label class="cae-label">Property Class</label>
+              <select id="in-propClass" class="cae-select font-mono-num">
+                <option value="4.6">4.6 (Rp0.2 240)</option>
+                <option value="5.6">5.6 (Rp0.2 300)</option>
+                <option value="8.8">8.8 (Rp0.2 640)</option>
+                <option value="10.9">10.9 (Rp0.2 900)</option>
+                <option value="12.9">12.9 (Rp0.2 1080)</option>
+              </select>
+            </div>
+            <div>
+              <label class="cae-label">Joint Type</label>
+              <select id="in-jointType" class="cae-select">
+                <option value="SV">Through-Bolt (SV + Nut)</option>
+                <option value="EV">Tapped Joint (EV Blind)</option>
+              </select>
+            </div>
+            <div>
+              <label class="cae-label">Shank Length l_s (mm)</label>
+              <input id="in-ls" type="number" min="0" step="1" class="cae-input">
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between bg-slate-950/70 px-2.5 py-1.5 rounded border border-slate-800">
+            <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+              <input type="checkbox" id="in-useWasher" class="rounded bg-slate-900 border-slate-600 text-cyan-500">
+              <span>ISO 7089 / DIN 125 Washer</span>
+            </label>
+            <span id="readout-thread-as" class="text-[10px] font-mono-num text-cyan-400">As: 157 mm²</span>
+          </div>
+
+          <div id="panel-ev-options" class="hidden bg-amber-950/30 border border-amber-500/30 rounded p-2 space-y-2">
+            <div class="text-[10px] font-bold uppercase text-amber-400">Tapped Base (EV) Engagement</div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="cae-label">Engagement m_eff (mm)</label>
+                <input id="in-meff" type="number" min="2" step="1" class="cae-input">
+              </div>
+              <div>
+                <label class="cae-label">Base Material</label>
+                <select id="in-evMat" class="cae-select"></select>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- 4. CLAMPED PLATE STACK -->
+      <details class="cae-section" open>
+        <summary>
+          <span>4. Clamped Plate Stack</span>
+          <div class="flex items-center gap-2">
+            <span id="readout-lK" class="font-mono-num text-[10px] text-cyan-400">l_K = 40 mm</span>
+            <svg class="w-3.5 h-3.5 chev text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </div>
+        </summary>
+        <div class="p-3 space-y-2">
+          <div id="layers-container" class="space-y-2"></div>
+          <button type="button" id="btn-add-layer" class="w-full py-1.5 text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 rounded transition">
+            + Add Clamped Plate
+          </button>
+        </div>
+      </details>
+
+      <!-- 5. ASSEMBLY, FRICTION & THERMAL -->
+      <details class="cae-section">
+        <summary>
+          <span>5. Assembly, Friction &amp; Thermal</span>
+          <svg class="w-3.5 h-3.5 chev text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+        </summary>
+        <div class="p-3 space-y-2.5">
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="cae-label">Tightening Method</label>
+              <select id="in-alphaPreset" class="cae-select">
+                <option value="1.2">Yield/Angle (&alpha;A=1.2)</option>
+                <option value="1.6">Torque Wrench (&alpha;A=1.6)</option>
+                <option value="2.5">Impact Wrench (&alpha;A=2.5)</option>
+                <option value="custom">Custom &alpha;A</option>
+              </select>
+            </div>
+            <div>
+              <label class="cae-label">Tightening &alpha;_A</label>
+              <input id="in-alphaA" type="number" min="1.0" max="4.0" step="0.05" class="cae-input">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div><label class="cae-label">&mu;_G Thread</label><input id="in-muG" type="number" min="0.04" max="0.5" step="0.01" class="cae-input"></div>
+            <div><label class="cae-label">&mu;_K Head</label><input id="in-muK" type="number" min="0.04" max="0.5" step="0.01" class="cae-input"></div>
+            <div><label class="cae-label">&mu;_T Joint</label><input id="in-muT" type="number" min="0.05" max="0.6" step="0.01" class="cae-input"></div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div><label class="cae-label">Rz (&mu;m)</label><input id="in-Rz" type="number" min="1" max="160" step="2" class="cae-input"></div>
+            <div><label class="cae-label">&Delta;T (°C)</label><input id="in-dT" type="number" step="5" class="cae-input"></div>
+            <div><label class="cae-label">F_K,seal (kN)</label><input id="in-FKseal" type="number" min="0" step="1" class="cae-input"></div>
+          </div>
+
+          <div class="pt-2 border-t border-slate-800">
+            <div class="text-[10px] font-semibold uppercase text-slate-400 mb-1.5">Target Minimum Safety Factors</div>
+            <div class="grid grid-cols-4 gap-1.5">
+              <div><label class="cae-label">SF_min</label><input id="in-SFmin" type="number" min="1.0" step="0.05" class="cae-input"></div>
+              <div><label class="cae-label">SD_min</label><input id="in-SDmin" type="number" min="1.0" step="0.05" class="cae-input"></div>
+              <div><label class="cae-label">SP_min</label><input id="in-SPmin" type="number" min="1.0" step="0.05" class="cae-input"></div>
+              <div><label class="cae-label">SG_min</label><input id="in-SGmin" type="number" min="1.0" step="0.05" class="cae-input"></div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+    </aside>
+
+    <!-- RIGHT MAIN WORKSPACE -->
+    <main class="flex-1 min-w-0 p-3 sm:p-4 space-y-3.5 lg:h-[calc(100vh-49px)] lg:overflow-y-auto print-full">
+
+      <!-- KPI SAFETY SUMMARY BAR -->
+      <section class="bg-slate-900/90 border border-slate-800 rounded-lg p-3 print-card">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5 pb-2 border-b border-slate-800">
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Inspected Bolt:</span>
+            <span id="active-bolt-badge" class="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/50 text-cyan-300 font-mono-num text-xs font-bold">Bolt #1</span>
+            <span id="active-bolt-coords" class="text-xs font-mono-num text-slate-400">(0.0, 0.0) mm</span>
+            <span id="active-bolt-overall" class="px-2 py-0.5 rounded text-[10px] font-bold uppercase">PASS</span>
+          </div>
+          <div class="text-[11px] font-mono-num text-slate-400">
+            F_A: <strong id="hdr-fa" class="text-slate-100">0.0 kN</strong> &bull;
+            F_Q: <strong id="hdr-fq" class="text-slate-100">0.0 kN</strong>
+          </div>
+        </div>
+        <div id="kpi-grid" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2"></div>
+      </section>
+
+      <!-- VDI 2230-2 BOUNDARY WARNINGS -->
+      <div id="warning-box" class="hidden bg-amber-950/40 border border-amber-500/40 rounded-lg p-2.5 text-xs text-amber-200 print-card">
+        <div class="font-bold uppercase tracking-wider text-amber-400 mb-1 flex items-center gap-1.5 text-[11px]">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+          VDI 2230-1 / Part 2 Engineering Boundary Diagnostics
+        </div>
+        <ul id="warning-list" class="list-disc pl-5 space-y-0.5 text-[11px]"></ul>
+      </div>
+
+      <!-- THREE.JS 3D CAD VIEWPORT -->
+      <section class="bg-slate-900 border border-slate-800 rounded-lg overflow-hidden shadow-xl print-card">
+        <!-- Viewport Mode Tabs & Toolbar -->
+        <div class="px-3 py-2 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 no-print">
+          <!-- Segmented Mode Switch -->
+          <div class="inline-flex rounded-md bg-slate-900 p-0.5 border border-slate-800">
+            <button type="button" data-view="assembly" class="view-mode-btn px-3 py-1 text-xs font-semibold rounded bg-cyan-600 text-slate-950 transition">
+              3D Assembly View (Multi-Bolt)
+            </button>
+            <button type="button" data-view="section" class="view-mode-btn px-3 py-1 text-xs font-semibold rounded text-slate-400 hover:text-slate-100 transition">
+              3D Section Cutaway (VDI 2230 Detail)
+            </button>
+          </div>
+
+          <!-- Camera & Display Controls -->
+          <div class="flex flex-wrap items-center gap-2 text-[11px]">
+            <div class="inline-flex rounded bg-slate-900 border border-slate-800 overflow-hidden">
+              <button type="button" data-cam="iso" class="cam-btn px-2 py-1 hover:bg-slate-800 text-slate-300 font-medium">Iso</button>
+              <button type="button" data-cam="top" class="cam-btn px-2 py-1 hover:bg-slate-800 text-slate-300 font-medium border-l border-slate-800">Top</button>
+              <button type="button" data-cam="front" class="cam-btn px-2 py-1 hover:bg-slate-800 text-slate-300 font-medium border-l border-slate-800">Front</button>
+              <button type="button" data-cam="side" class="cam-btn px-2 py-1 hover:bg-slate-800 text-slate-300 font-medium border-l border-slate-800">Side</button>
+              <button type="button" data-cam="reset" class="cam-btn px-2 py-1 hover:bg-slate-800 text-cyan-400 font-medium border-l border-slate-800">Reset</button>
+            </div>
+
+            <button type="button" id="btn-toggle-heatmap" class="px-2 py-1 rounded border border-cyan-500/50 bg-cyan-500/15 text-cyan-300 font-semibold transition">
+              Mode: Heatmap
+            </button>
+
+            <div class="flex items-center gap-1.5 bg-slate-900 px-2 py-1 rounded border border-slate-800">
+              <span class="text-slate-400">X-Ray</span>
+              <input id="in-xray" type="range" min="0.15" max="1.0" step="0.05" value="0.85" class="w-16 accent-cyan-500 cursor-pointer">
+            </div>
+
+            <label class="flex items-center gap-1 text-slate-300 cursor-pointer select-none">
+              <input type="checkbox" id="chk-vectors" checked class="rounded bg-slate-900 border-slate-600 text-cyan-500">
+              Vectors
+            </label>
+            <label class="flex items-center gap-1 text-slate-300 cursor-pointer select-none">
+              <input type="checkbox" id="chk-badges" checked class="rounded bg-slate-900 border-slate-600 text-cyan-500">
+              Badges
+            </label>
+          </div>
+        </div>
+
+        <!-- 3D Canvas Container -->
+        <div id="viewport-wrapper" class="relative w-full h-[380px] sm:h-[440px] bg-gradient-to-b from-[#0f172a] to-[#090d16] overflow-hidden select-none no-print">
+          <canvas id="three-canvas" class="w-full h-full block outline-none"></canvas>
+
+          <!-- Projected 2D Bolt Badges Layer -->
+          <div id="badges-layer" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
+
+          <!-- Hover Raycast Tooltip -->
+          <div id="hover-tooltip" class="hidden absolute z-20 pointer-events-none bg-slate-950/95 border border-cyan-500/50 rounded-md px-2.5 py-2 text-[11px] shadow-xl backdrop-blur-sm min-w-[165px]">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-800 pb-1 mb-1">
+              <span id="tt-title" class="font-bold text-cyan-300 font-mono-num">Bolt #1</span>
+              <span id="tt-status" class="px-1.5 py-0.5 rounded text-[9px] font-bold">PASS</span>
+            </div>
+            <div class="space-y-0.5 font-mono-num text-[10px] text-slate-300">
+              <div class="flex justify-between"><span>Coords:</span><span id="tt-coords">0, 0 mm</span></div>
+              <div class="flex justify-between"><span>Axial F_A:</span><span id="tt-fa">0.0 kN</span></div>
+              <div class="flex justify-between"><span>Shear F_Q:</span><span id="tt-fq">0.0 kN</span></div>
+              <div class="flex justify-between"><span>Min SF:</span><span id="tt-sf" class="font-bold">1.50</span></div>
+            </div>
+          </div>
+
+          <!-- Section Cutaway Corner HUD Legend -->
+          <div id="section-hud" class="hidden absolute bottom-3 left-3 z-10 bg-slate-950/90 border border-slate-700/80 rounded-md p-2.5 text-[11px] backdrop-blur-sm shadow-lg max-w-[260px]">
+            <div class="font-bold text-slate-100 uppercase tracking-wider text-[10px] mb-1.5 border-b border-slate-800 pb-1">
+              VDI 2230 Section Cutaway Legend
+            </div>
+            <div class="space-y-1 font-mono-num text-[10px] text-slate-300">
+              <div class="flex items-center justify-between gap-3">
+                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-amber-400/70 border border-amber-300"></span>Deformation Cone</span>
+                <span id="hud-cone-case" class="text-amber-300">Case 2</span>
+              </div>
+              <div class="flex justify-between"><span>Grip l_K / Bearing d_w:</span><span id="hud-lk-dw" class="text-slate-100">--</span></div>
+              <div class="flex justify-between"><span>Subst. Dia D_A:</span><span id="hud-da" class="text-slate-100">--</span></div>
+              <div class="flex justify-between"><span>&delta;_S / &delta;_P (mm/N):</span><span id="hud-deltas" class="text-cyan-300">--</span></div>
+              <div class="flex justify-between"><span>Load Factor &Phi;_n:</span><span id="hud-phi" class="text-cyan-300 font-bold">--</span></div>
+              <div id="hud-ev-row" class="hidden flex justify-between pt-1 border-t border-slate-800">
+                <span>m_eff / m_eff,min:</span><span id="hud-meff" class="font-bold">--</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Assembly Legend (Bottom Left) -->
+          <div id="assembly-hud" class="absolute bottom-3 left-3 z-10 bg-slate-950/80 border border-slate-800 rounded px-2.5 py-1.5 text-[10px] text-slate-400 backdrop-blur-sm flex items-center gap-3 pointer-events-none">
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>Pass</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-500"></span>Marginal</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span>Fail</span>
+            <span class="text-slate-500">|</span>
+            <span>Drag: Orbit &bull; Right-Drag: Pan &bull; Click Bolt: Inspect</span>
+          </div>
+        </div>
+
+        <!-- Print-Only Snapshot Image -->
+        <div class="hidden print-only p-2 text-center">
+          <img id="print-3d-snapshot" class="max-h-[320px] mx-auto border border-slate-300 rounded" alt="3D CAD Viewport Snapshot">
+        </div>
+      </section>
+
+      <!-- LOWER ANALYTICAL ROW: VERSPANNUNGSSCHAUBILD + ALL-BOLTS TABLE -->
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-3.5">
+
+        <!-- 2D Joint Force-Displacement Diagram -->
+        <section class="xl:col-span-5 bg-slate-900/90 border border-slate-800 rounded-lg p-3 flex flex-col print-card">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200 print-text-dark">Joint Diagram (Verspannungsschaubild)</h2>
+            <span id="diag-phi-badge" class="text-[10px] font-mono-num px-1.5 py-0.5 rounded bg-slate-800 text-cyan-400">&Phi;_n = 0.000</span>
+          </div>
+          <div class="flex-1 bg-slate-950 rounded border border-slate-800 flex items-center justify-center p-1 min-h-[240px]">
+            <svg id="svg-joint-diagram" viewBox="0 0 380 250" class="w-full h-full max-h-[260px]"></svg>
+          </div>
+        </section>
+
+        <!-- All-Bolts Summary Table -->
+        <section class="xl:col-span-7 bg-slate-900/90 border border-slate-800 rounded-lg overflow-hidden flex flex-col print-card">
+          <div class="px-3 py-2 bg-slate-950/80 border-b border-slate-800 flex items-center justify-between">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200 print-text-dark">All-Bolts Summary Table</h2>
+            <span class="text-[10px] text-slate-400">Click row to sync 3D selection</span>
+          </div>
+          <div class="overflow-x-auto max-h-[265px] overflow-y-auto">
+            <table class="w-full text-[11px] text-left border-collapse">
+              <thead class="bg-slate-950 text-slate-400 sticky top-0 z-10 text-[10px] uppercase">
+                <tr>
+                  <th class="py-2 px-2.5">Bolt</th>
+                  <th class="py-2 px-2">(x, y)</th>
+                  <th class="py-2 px-2 text-right">F_A (kN)</th>
+                  <th class="py-2 px-2 text-right">F_Q (kN)</th>
+                  <th class="py-2 px-2 text-right">F_M,max</th>
+                  <th class="py-2 px-2 text-right">S_F</th>
+                  <th class="py-2 px-2 text-right">S_D</th>
+                  <th class="py-2 px-2 text-right">S_P</th>
+                  <th class="py-2 px-2 text-right">S_G</th>
+                  <th class="py-2 px-2.5 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody id="all-bolts-tbody" class="divide-y divide-slate-800/70 font-mono-num"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- STEP-BY-STEP R1-R13 CALCULATION SHEET -->
+      <section class="bg-slate-900/90 border border-slate-800 rounded-lg overflow-hidden print-card">
+        <button type="button" id="btn-toggle-rsteps" class="w-full px-3.5 py-2.5 bg-slate-950/80 hover:bg-slate-900 border-b border-slate-800 flex items-center justify-between transition text-left">
+          <div class="flex items-center gap-2">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-200 print-text-dark">Step-by-Step VDI 2230-1 Calculation Sheet (R1–R13)</h2>
+            <span id="rsteps-bolt-tag" class="text-[10px] font-mono-num px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">Bolt #1</span>
+          </div>
+          <span id="rsteps-chevron" class="text-[11px] font-semibold text-slate-400 no-print">Hide &blacktriangle;</span>
+        </button>
+        <div id="r-steps-body" class="p-3">
+          <div id="r-steps-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5 text-xs"></div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HydroCAD PRO — Hydraulic Cylinder Engineering Calculator</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            cad: {
+              bg: '#0b0f17',
+              panel: '#131a26',
+              card: '#1a2333',
+              border: '#2a364d',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <!-- Three.js ES Module Import Map -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      background-color: #0b0f17;
+      color: #e2e8f0;
+      font-family: 'Inter', sans-serif;
+      overflow-x: hidden;
+    }
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b0f17; }
+    ::-webkit-scrollbar-thumb { background: #2a364d; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3b4c6b; }
+
+    /* Custom range slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #2a364d;
+      height: 5px;
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #06b6d4;
+      border: 2px solid #0b0f17;
+      cursor: pointer;
+      box-shadow: 0 0 8px rgba(6, 182, 212, 0.5);
+      transition: transform 0.12s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+      background: #22d3ee;
+    }
+
+    /* Engineering number inputs & selects */
+    input[type="number"], select {
+      background-color: #0b0f17;
+      border: 1px solid #2a364d;
+      color: #f8fafc;
+      border-radius: 0.375rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.8125rem;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+    }
+    input[type="number"]:focus, select:focus {
+      outline: none;
+      border-color: #06b6d4;
+      box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.2);
+    }
+
+    /* Modified Cell Highlighting System */
+    .is-modified {
+      border-left: 3px solid #f59e0b !important;
+      background-color: rgba(245, 158, 11, 0.12) !important;
+      border-color: rgba(245, 158, 11, 0.45);
+    }
+    .is-modified-wrap {
+      border-left: 3px solid #f59e0b !important;
+      background-color: rgba(245, 158, 11, 0.10) !important;
+      padding-left: 6px;
+      border-radius: 0.375rem;
+    }
+    .mod-dot {
+      display: none;
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background-color: #f59e0b;
+      margin-left: 4px;
+      vertical-align: middle;
+      box-shadow: 0 0 6px rgba(245, 158, 11, 0.7);
+    }
+    .label-modified .mod-dot {
+      display: inline-block;
+    }
+
+    /* Glass HUD panels */
+    .hud-glass {
+      background: rgba(11, 15, 23, 0.82);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(42, 54, 77, 0.9);
+    }
+
+    /* Report Math Formatting */
+    .math-frac {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      vertical-align: middle;
+      margin: 0 2px;
+      font-size: 0.88em;
+      line-height: 1.15;
+    }
+    .math-frac > span:first-child {
+      border-bottom: 1px solid currentColor;
+      padding: 0 3px 1px;
+    }
+    .math-frac > span:last-child {
+      padding: 1px 3px 0;
+    }
+
+    /* Print / PDF A4 Styles */
+    @media print {
+      @page {
+        size: A4;
+        margin: 12mm;
+      }
+      html, body {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        height: auto !important;
+        width: auto !important;
+        overflow: visible !important;
+        display: block !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      #report-workspace {
+        display: block !important;
+        position: static !important;
+        width: 100% !important;
+        height: auto !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+        padding: 0 !important;
+      }
+      #report-sheet {
+        box-shadow: none !important;
+        border: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        max-width: 100% !important;
+        width: 100% !important;
+      }
+      .print-avoid-break {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      #report-sheet input {
+        border: none !important;
+        background: transparent !important;
+        padding: 0 !important;
+      }
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex flex-col lg:flex-row select-none">
+
+  <!-- ==================== LEFT ENGINEERING CONTROL PANEL ==================== -->
+  <aside id="app-sidebar" class="no-print w-full lg:w-[455px] xl:w-[475px] h-[52vh] lg:h-full bg-[#131a26] border-b lg:border-b-0 lg:border-r border-[#2a364d] flex flex-col shrink-0 z-20">
+    <!-- Top Brand & Quick Print Header -->
+    <header class="px-3.5 py-2.5 bg-[#0b0f17] border-b border-[#2a364d] flex items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500 to-emerald-500 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+          <svg class="w-5 h-5 text-slate-950" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <rect x="3" y="7" width="12" height="10" rx="1.5" />
+            <path d="M15 12h6M21 9v6M7 7v10" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-sm font-bold tracking-tight text-slate-100 leading-tight">HydroCAD <span class="text-cyan-400 font-mono text-xs font-semibold">PRO</span></h1>
+          <p id="header-geom-badge" class="text-[11px] font-mono text-cyan-300/90 leading-tight">Ø100/56 × 800 mm</p>
+        </div>
+      </div>
+      <a href="../index.html" title="Back to Home" class="px-2 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-medium transition">
+  &larr; Home
+</a>
+      <button id="btn-header-print" class="px-2.5 py-1.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-semibold flex items-center gap-1.5 transition" title="Generate & Print PDF Report">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+        Print PDF
+      </button>
+    </header>
+
+    <!-- 1. OPERATING MODE SELECTOR (PROMINENT AT TOP) -->
+    <div class="px-3.5 py-2 bg-[#0f1521] border-b border-[#2a364d] shrink-0">
+      <div class="flex items-center justify-between mb-1.5">
+        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Cylinder Operating Duty</span>
+        <span id="mode-hint" class="text-[10px] font-mono text-cyan-400">Compression + Tension</span>
+      </div>
+      <div class="grid grid-cols-3 gap-1 bg-[#0b0f17] p-1 rounded-lg border border-[#2a364d]">
+        <button data-mode="push" class="mode-btn px-2 py-1.5 rounded-md text-[11px] font-semibold transition text-slate-400 hover:text-slate-200">
+          Push (Extend)
+        </button>
+        <button data-mode="pull" class="mode-btn px-2 py-1.5 rounded-md text-[11px] font-semibold transition text-slate-400 hover:text-slate-200">
+          Pull (Retract)
+        </button>
+        <button data-mode="both" class="mode-btn active px-2 py-1.5 rounded-md text-[11px] font-semibold transition bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+          Both Directions
+        </button>
+      </div>
+    </div>
+
+    <!-- 2. MODIFIED CELL TRACKER BAR -->
+    <div class="px-3.5 py-1.5 bg-[#131a26] border-b border-[#2a364d] flex items-center justify-between gap-2 text-[11px] shrink-0">
+      <div class="flex items-center gap-2">
+        <span id="mod-count-badge" class="font-mono px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-semibold">0 modified</span>
+        <span class="text-[10px] text-slate-400 hidden sm:inline">
+          <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 mr-0.5"></span>Mod
+          <span class="inline-block w-1.5 h-1.5 rounded-full border border-slate-500 ml-1.5 mr-0.5"></span>Def
+        </span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="btn-lock-baseline" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[10px] font-medium transition" title="Mark all current values as the new default baseline and clear amber highlights">
+          Lock Baseline
+        </button>
+        <button id="btn-reset-all" class="px-2 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[10px] font-medium transition" title="Restore all inputs to their baseline defaults">
+          Reset All
+        </button>
+      </div>
+    </div>
+
+    <!-- Validation Alert Banner -->
+    <div id="validation-banner" class="hidden px-3.5 py-2 bg-red-950/90 border-b border-red-700 text-red-200 text-xs flex items-center gap-2 shrink-0">
+      <svg class="w-4 h-4 text-red-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+      <span id="validation-msg">Invalid geometry parameter.</span>
+    </div>
+
+    <!-- 4-Tab Navigation (Buckling hides dynamically in Pull mode) -->
+    <nav id="main-tabs" class="flex bg-[#0b0f17]/90 border-b border-[#2a364d] p-1 gap-1 shrink-0">
+      <button data-tab="basic" class="tab-btn flex-1 px-1.5 py-1.5 rounded-md text-[11px] font-semibold transition-all bg-cyan-500/15 text-cyan-300 border border-cyan-500/40">
+        1. Hydraulics
+      </button>
+      <button data-tab="bulk" class="tab-btn flex-1 px-1.5 py-1.5 rounded-md text-[11px] font-semibold transition-all text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent">
+        2. Bulk Mod
+      </button>
+      <button id="tab-btn-mech" data-tab="mech" class="tab-btn flex-1 px-1.5 py-1.5 rounded-md text-[11px] font-semibold transition-all text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent">
+        3. Buckling
+      </button>
+      <button data-tab="report" class="tab-btn flex-1 px-1.5 py-1.5 rounded-md text-[11px] font-semibold transition-all text-emerald-400/90 hover:text-emerald-300 hover:bg-emerald-950/40 border border-transparent">
+        Report / PDF
+      </button>
+    </nav>
+
+    <!-- Scrollable Tab Content Area -->
+    <div class="flex-1 overflow-y-auto p-3.5 space-y-3.5 select-text">
+
+      <!-- ==================== TAB 1: BASIC HYDRAULICS ==================== -->
+      <section id="tab-basic" class="tab-pane space-y-3.5">
+        <!-- Cylinder Geometry Card -->
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-cyan-400">Cylinder Geometry</h2>
+            <span class="text-[10px] font-mono text-slate-400">ISO Metric (mm)</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Bore D<span class="mod-dot"></span></span><span class="text-slate-500">mm</span></span>
+              <input id="in-D" data-default="100" type="number" value="100" min="10" max="1000" step="1" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Rod d<span class="mod-dot"></span></span><span class="text-slate-500">mm</span></span>
+              <input id="in-d" data-default="56" type="number" value="56" min="5" max="900" step="1" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Stroke S<span class="mod-dot"></span></span><span class="text-slate-500">mm</span></span>
+              <input id="in-S" data-default="800" type="number" value="800" min="20" max="6000" step="10" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Wall t<span class="mod-dot"></span></span><span class="text-slate-500">mm</span></span>
+              <input id="in-t" data-default="10" type="number" value="10" min="2" max="150" step="0.5" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Operating Parameters Card -->
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-cyan-400">Operating Conditions</h2>
+            <label id="wrap-regen" class="inline-flex items-center gap-1.5 cursor-pointer py-0.5 px-1">
+              <input id="in-regen" data-default="false" type="checkbox" class="accent-cyan-500 rounded w-3.5 h-3.5" />
+              <span class="text-[11px] text-slate-300">Regen Extend<span class="mod-dot"></span></span>
+            </label>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>P1<span class="mod-dot"></span></span><span class="text-slate-500">bar</span></span>
+              <input id="in-P1" data-default="180" type="number" value="180" min="0" max="700" step="5" class="w-full mt-1 px-2 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>P2<span class="mod-dot"></span></span><span class="text-slate-500">bar</span></span>
+              <input id="in-P2" data-default="5" type="number" value="5" min="0" max="350" step="1" class="w-full mt-1 px-2 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Flow Q<span class="mod-dot"></span></span><span class="text-slate-500">L/m</span></span>
+              <input id="in-Q" data-default="40" type="number" value="40" min="0" max="2000" step="1" class="w-full mt-1 px-2 py-1.5" />
+            </label>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Mech Eff. η<sub>m</sub><span class="mod-dot"></span></span><span class="text-slate-500">%</span></span>
+              <input id="in-etam" data-default="95" type="number" value="95" min="50" max="100" step="1" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Vol Eff. η<sub>v</sub><span class="mod-dot"></span></span><span class="text-slate-500">%</span></span>
+              <input id="in-etav" data-default="98" type="number" value="98" min="50" max="100" step="1" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Primary Force & Speed Readouts (adaptively highlighted by mode) -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div id="card-extend" class="bg-[#0b0f17] border border-emerald-500/40 rounded-lg p-2.5 transition-all">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] uppercase tracking-wider text-emerald-400 font-semibold">Extend (Push)</span>
+              <span id="badge-ext-role" class="text-[9px] font-mono px-1 rounded bg-emerald-500/15 text-emerald-300">ACTIVE</span>
+            </div>
+            <div id="out-Fext" class="font-mono text-xl font-bold text-slate-100 mt-0.5">131.6 <span class="text-xs font-normal text-slate-400">kN</span></div>
+            <div class="text-[11px] font-mono text-slate-400 mt-1 flex justify-between">
+              <span>Speed:</span>
+              <span id="out-vext" class="text-emerald-300">83.2 mm/s</span>
+            </div>
+            <div class="text-[10px] font-mono text-slate-500 flex justify-between">
+              <span id="out-vext-ms">0.083 m/s</span>
+              <span id="out-text">t: 9.62 s</span>
+            </div>
+          </div>
+
+          <div id="card-retract" class="bg-[#0b0f17] border border-cyan-500/40 rounded-lg p-2.5 transition-all">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] uppercase tracking-wider text-cyan-400 font-semibold">Retract (Pull)</span>
+              <span id="badge-ret-role" class="text-[9px] font-mono px-1 rounded bg-cyan-500/15 text-cyan-300">ACTIVE</span>
+            </div>
+            <div id="out-Fret" class="font-mono text-xl font-bold text-slate-100 mt-0.5">88.5 <span class="text-xs font-normal text-slate-400">kN</span></div>
+            <div class="text-[11px] font-mono text-slate-400 mt-1 flex justify-between">
+              <span>Speed:</span>
+              <span id="out-vret" class="text-cyan-300">121.2 mm/s</span>
+            </div>
+            <div class="text-[10px] font-mono text-slate-500 flex justify-between">
+              <span id="out-vret-ms">0.121 m/s</span>
+              <span id="out-tret">t: 6.60 s</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pull-Only Tensile Stress Quick Card (visible only in Pull mode) -->
+        <div id="pull-tensile-card" class="hidden bg-cyan-950/30 border border-cyan-500/40 rounded-lg p-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] uppercase tracking-wider text-cyan-400 font-semibold">Pull Duty — Rod Tensile & Barrel Check</span>
+            <span id="badge-pull-sf" class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">PASS</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2 mt-1.5 font-mono text-xs">
+            <div>
+              <div class="text-[10px] text-slate-400">Rod Tensile σ<sub>t</sub></div>
+              <div id="out-pull-st" class="text-slate-100 font-bold">35.9 MPa</div>
+            </div>
+            <div>
+              <div class="text-[10px] text-slate-400">Rod Yield SF</div>
+              <div id="out-pull-sfrod" class="text-emerald-400 font-bold">18.1</div>
+            </div>
+            <div>
+              <div class="text-[10px] text-slate-400">Barrel Yield SF</div>
+              <div id="out-pull-sfbar" class="text-emerald-400 font-bold">3.24</div>
+            </div>
+          </div>
+          <p class="text-[10px] text-slate-400 mt-1.5">Buckling analysis is omitted in Pull-Only mode because the piston rod is strictly in axial tension.</p>
+        </div>
+
+        <!-- Regenerative Mode Readout (conditional) -->
+        <div id="regen-card" class="hidden bg-amber-950/30 border border-amber-500/40 rounded-lg p-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] uppercase tracking-wider text-amber-400 font-semibold">Regenerative Extend Mode</span>
+            <span class="text-[10px] font-mono text-amber-300/80">Cap + Annulus Linked</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2 mt-1.5 font-mono text-xs">
+            <div>
+              <div class="text-[10px] text-slate-400">Regen Force</div>
+              <div id="out-Fregen" class="text-amber-300 font-bold">42.1 kN</div>
+            </div>
+            <div>
+              <div class="text-[10px] text-slate-400">Regen Speed</div>
+              <div id="out-vregen" class="text-amber-300 font-bold">265.1 mm/s</div>
+            </div>
+            <div>
+              <div class="text-[10px] text-slate-400">Stroke Time</div>
+              <div id="out-tregen" class="text-amber-300 font-bold">3.02 s</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Areas, Volumes & Power Table -->
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Areas, Volumes & Power</h3>
+          <div class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs font-mono">
+            <div class="flex justify-between border-b border-slate-700/60 pb-1">
+              <span class="text-slate-400 font-sans">Cap Area A<sub>1</sub></span>
+              <span id="out-A1" class="text-slate-200">78.54 cm²</span>
+            </div>
+            <div class="flex justify-between border-b border-slate-700/60 pb-1">
+              <span class="text-slate-400 font-sans">Rod Area A<sub>r</sub></span>
+              <span id="out-Ar" class="text-slate-200">24.63 cm²</span>
+            </div>
+            <div class="flex justify-between border-b border-slate-700/60 pb-1">
+              <span class="text-slate-400 font-sans">Annulus A<sub>2</sub></span>
+              <span id="out-A2" class="text-slate-200">53.91 cm²</span>
+            </div>
+            <div class="flex justify-between border-b border-slate-700/60 pb-1">
+              <span class="text-slate-400 font-sans">Area Ratio φ</span>
+              <span id="out-phi" class="text-cyan-300">1.457</span>
+            </div>
+            <div id="row-vcap" class="flex justify-between border-b border-slate-700/60 pb-1">
+              <span class="text-slate-400 font-sans">Cap Vol V<sub>cap</sub></span>
+              <span id="out-Vcap" class="text-slate-200">6.28 L</span>
+            </div>
+            <div id="row-vann" class="flex justify-between border-b border-slate-700/60 pb-1">
+              <span class="text-slate-400 font-sans">Ann Vol V<sub>ann</sub></span>
+              <span id="out-Vann" class="text-slate-200">4.31 L</span>
+            </div>
+            <div class="flex justify-between pt-0.5">
+              <span class="text-slate-400 font-sans">Full Cycle Time</span>
+              <span id="out-tcyc" class="text-slate-200">16.22 s</span>
+            </div>
+            <div class="flex justify-between pt-0.5">
+              <span class="text-slate-400 font-sans">Hyd. Input Power</span>
+              <span id="out-Phyd" class="text-emerald-400 font-semibold">12.00 kW</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: BULK MODULUS & DYNAMICS ==================== -->
+      <section id="tab-bulk" class="tab-pane hidden space-y-3.5">
+        <!-- Fluid & Air Entrainment Card -->
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-cyan-400">Fluid & Entrained Air</h2>
+            <span class="text-[10px] font-mono text-slate-400">ISO VG 46 Ref.</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Oil K<sub>oil</sub><span class="mod-dot"></span></span><span class="text-slate-500">MPa</span></span>
+              <input id="in-Koil" data-default="1600" type="number" value="1600" min="500" max="3000" step="50" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Polytropic n<span class="mod-dot"></span></span><span class="text-slate-500">1.0–1.4</span></span>
+              <input id="in-n" data-default="1.4" type="number" value="1.4" min="1.0" max="1.4" step="0.05" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Barrel E<span class="mod-dot"></span></span><span class="text-slate-500">GPa</span></span>
+              <input id="in-Ebarrel" data-default="210" type="number" value="210" min="50" max="300" step="5" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Poisson's ν<span class="mod-dot"></span></span><span class="text-slate-500">-</span></span>
+              <input id="in-nu" data-default="0.3" type="number" value="0.3" min="0.1" max="0.45" step="0.01" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+          </div>
+          <label class="block pt-1">
+            <div class="flex justify-between text-[11px] mb-1">
+              <span class="text-slate-300">Entrained Free Air α<sub>0</sub> (1 atm)<span class="mod-dot"></span></span>
+              <span id="lbl-alpha0" class="font-mono text-cyan-300 font-semibold">1.0 %</span>
+            </div>
+            <input id="in-alpha0" data-default="1.0" type="range" min="0" max="10" step="0.1" value="1.0" class="w-full" />
+          </label>
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-300">
+              <input id="in-syncPop" data-default="true" type="checkbox" checked class="accent-cyan-500 rounded w-3.5 h-3.5" />
+              <span>Sync P<sub>op</sub> to P<sub>1</sub><span class="mod-dot"></span></span>
+            </label>
+            <label class="flex items-center gap-1.5">
+              <span class="text-[11px] text-slate-400">P<sub>op</sub>:<span class="mod-dot"></span></span>
+              <input id="in-Pop" data-default="180" type="number" value="180" min="1" max="700" step="5" disabled class="w-20 px-2 py-1 disabled:opacity-50" />
+              <span class="text-[11px] text-slate-500 font-mono">bar</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Hoses, Dead Volume & Load Mass -->
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-2.5">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-cyan-400">Hose Compliance & Load Dynamics</h2>
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="block col-span-2">
+              <span class="text-[11px] text-slate-300">Hose / Line Type<span class="mod-dot"></span></span>
+              <select id="in-hosePreset" data-default="1000" class="w-full mt-1 px-2.5 py-1.5">
+                <option value="15000">Rigid Steel Tube (15,000 MPa)</option>
+                <option value="2000">SAE 100R12 4-Spiral (2,000 MPa)</option>
+                <option value="1000" selected>SAE 100R2 2-Wire Braid (1,000 MPa)</option>
+                <option value="450">Thermoplastic / R7 (450 MPa)</option>
+                <option value="custom">Custom K_hose...</option>
+              </select>
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>K<sub>hose</sub><span class="mod-dot"></span></span><span class="text-slate-500">MPa</span></span>
+              <input id="in-Khose" data-default="1000" type="number" value="1000" min="100" max="50000" step="50" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Hose Len L<sub>h</sub><span class="mod-dot"></span></span><span class="text-slate-500">m</span></span>
+              <input id="in-Lhose" data-default="3.0" type="number" value="3.0" min="0" max="100" step="0.5" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Hose ID d<sub>h</sub><span class="mod-dot"></span></span><span class="text-slate-500">mm</span></span>
+              <input id="in-dhose" data-default="16" type="number" value="16" min="4" max="100" step="1" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Dead Vol V<sub>d</sub><span class="mod-dot"></span></span><span class="text-slate-500">L</span></span>
+              <input id="in-Vdead" data-default="0.25" type="number" value="0.25" min="0.01" max="50" step="0.05" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block col-span-2">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Moving Load Mass m<span class="mod-dot"></span></span><span class="text-slate-500">kg</span></span>
+              <input id="in-mass" data-default="1500" type="number" value="1500" min="1" max="500000" step="50" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+          </div>
+        </div>
+
+        <!-- System Stiffness & Natural Frequency Readouts -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="bg-[#0b0f17] border border-cyan-500/40 rounded-lg p-2.5">
+            <div class="text-[10px] uppercase tracking-wider text-cyan-400 font-semibold">System K<sub>eff</sub></div>
+            <div id="out-Keff" class="font-mono text-xl font-bold text-slate-100 mt-0.5">1142 <span class="text-xs font-normal text-slate-400">MPa</span></div>
+            <div class="text-[10px] font-mono text-slate-400 mt-1 flex justify-between">
+              <span>Oil+Air:</span>
+              <span id="out-Koilair" class="text-slate-200">1498 MPa</span>
+            </div>
+            <div class="text-[10px] font-mono text-slate-400 flex justify-between">
+              <span>Barrel K<sub>cyl</sub>:</span>
+              <span id="out-Kcyl" class="text-slate-200">34620 MPa</span>
+            </div>
+          </div>
+
+          <div class="bg-[#0b0f17] border border-emerald-500/40 rounded-lg p-2.5">
+            <div class="text-[10px] uppercase tracking-wider text-emerald-400 font-semibold">Natural Freq f<sub>n</sub></div>
+            <div id="out-fn" class="font-mono text-xl font-bold text-slate-100 mt-0.5">29.4 <span class="text-xs font-normal text-slate-400">Hz</span></div>
+            <div class="text-[10px] font-mono text-slate-400 mt-1 flex justify-between">
+              <span>Stiffness k<sub>h</sub>:</span>
+              <span id="out-kh" class="text-emerald-300">51.2 kN/mm</span>
+            </div>
+            <div class="text-[10px] font-mono text-slate-400 flex justify-between">
+              <span>Min f<sub>n</sub>:</span>
+              <span id="out-fn-min" class="text-amber-300">27.1 Hz @ 54%</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compliance Breakdown Stacked Bar -->
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-2">
+          <div class="flex justify-between items-center">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Compliance Breakdown (1/K<sub>eff</sub>)</h3>
+            <span id="out-stroke-ref" class="text-[10px] font-mono text-slate-400">at x = 50%</span>
+          </div>
+          <div class="w-full h-3.5 rounded-full overflow-hidden flex bg-slate-900 border border-slate-700">
+            <div id="bar-oil" class="bg-cyan-500 h-full transition-all duration-200" style="width: 60%"></div>
+            <div id="bar-air" class="bg-amber-400 h-full transition-all duration-200" style="width: 15%"></div>
+            <div id="bar-hose" class="bg-rose-500 h-full transition-all duration-200" style="width: 20%"></div>
+            <div id="bar-cyl" class="bg-emerald-500 h-full transition-all duration-200" style="width: 5%"></div>
+          </div>
+          <div class="grid grid-cols-4 gap-1 text-[10px] font-mono pt-0.5">
+            <div class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-cyan-500 shrink-0"></span><span id="pct-oil" class="text-slate-300">Oil 60%</span></div>
+            <div class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span><span id="pct-air" class="text-slate-300">Air 15%</span></div>
+            <div class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span><span id="pct-hose" class="text-slate-300">Hose 20%</span></div>
+            <div class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span><span id="pct-cyl" class="text-slate-300">Cyl 5%</span></div>
+          </div>
+        </div>
+
+        <!-- K_eff vs Pressure SVG Chart -->
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-1.5">
+          <div class="flex justify-between items-center">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">K<sub>eff</sub> vs Pressure (5–350 bar)</h3>
+            <span class="text-[10px] font-mono text-cyan-400">● Current P<sub>op</sub></span>
+          </div>
+          <svg id="chart-keff" viewBox="0 0 380 140" class="w-full h-36 bg-[#0b0f17] rounded border border-slate-700/80"></svg>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: MECHANICAL & BUCKLING ==================== -->
+      <section id="tab-mech" class="tab-pane hidden space-y-3.5">
+        <!-- Mounting & Buckling Inputs -->
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-cyan-400">Mounting & Column Length</h2>
+            <span id="out-regime-badge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">Euler Elastic</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="block col-span-2">
+              <span class="text-[11px] text-slate-300">End Condition / Mounting<span class="mod-dot"></span></span>
+              <select id="in-mount" data-default="pin-pin" class="w-full mt-1 px-2.5 py-1.5">
+                <option value="pin-pin" selected>Pin–Pin (Clevis / Trunnion, K = 1.0)</option>
+                <option value="fixed-pin">Fixed–Pin (Flange Base, K = 0.7)</option>
+                <option value="fixed-fixed">Fixed–Fixed (Rigid Guided, K = 0.5)</option>
+                <option value="fixed-free">Fixed–Free (Cantilever, K = 2.0)</option>
+                <option value="custom">Custom K-Factor...</option>
+              </select>
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>K-Factor<span class="mod-dot"></span></span></span>
+              <input id="in-Kfactor" data-default="1.0" type="number" value="1.0" min="0.5" max="4.0" step="0.05" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Dead Len L<sub>dead</sub><span class="mod-dot"></span></span><span class="text-slate-500">mm</span></span>
+              <input id="in-Ldead" data-default="250" type="number" value="250" min="0" max="2000" step="10" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block col-span-2">
+              <span class="text-[11px] text-slate-300">Buckling Length Basis<span class="mod-dot"></span></span>
+              <select id="in-lenBasis" data-default="full" class="w-full mt-1 px-2.5 py-1.5">
+                <option value="full" selected>Full Pin-to-Pin Extended (S + L_dead)</option>
+                <option value="rod">Rod Extension Only (Stroke S)</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <!-- Materials & Axial Load -->
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-2.5">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-cyan-400">Materials & Loading</h2>
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="block col-span-2">
+              <span class="text-[11px] text-slate-300">Rod Steel Material (S<sub>y,rod</sub>)<span class="mod-dot"></span></span>
+              <select id="in-rodMat" data-default="650" class="w-full mt-1 px-2.5 py-1.5">
+                <option value="370">C45 / 1045 Induction Hardened (370 MPa)</option>
+                <option value="450">20MnV6 Micro-Alloyed (450 MPa)</option>
+                <option value="650" selected>42CrMo4 / 4140 Quenched (650 MPa)</option>
+                <option value="custom">Custom Yield Strength...</option>
+              </select>
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Rod S<sub>y</sub><span class="mod-dot"></span></span><span class="text-slate-500">MPa</span></span>
+              <input id="in-syRod" data-default="650" type="number" value="650" min="150" max="1500" step="10" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Barrel S<sub>yb</sub><span class="mod-dot"></span></span><span class="text-slate-500">MPa</span></span>
+              <input id="in-syCyl" data-default="355" type="number" value="355" min="150" max="1000" step="5" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Rod E<sub>rod</sub><span class="mod-dot"></span></span><span class="text-slate-500">GPa</span></span>
+              <input id="in-E" data-default="210" type="number" value="210" min="50" max="300" step="5" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+            <label class="block">
+              <span class="text-[11px] text-slate-300 flex justify-between"><span>Target SF<span class="mod-dot"></span></span></span>
+              <input id="in-SFtarget" data-default="3.5" type="number" value="3.5" min="1.1" max="10" step="0.1" class="w-full mt-1 px-2.5 py-1.5" />
+            </label>
+          </div>
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-300">
+              <input id="in-syncLoad" data-default="true" type="checkbox" checked class="accent-cyan-500 rounded w-3.5 h-3.5" />
+              <span>Sync Load to F<sub>ext</sub><span class="mod-dot"></span></span>
+            </label>
+            <label class="flex items-center gap-1.5">
+              <span class="text-[11px] text-slate-400">F<sub>ax</sub>:<span class="mod-dot"></span></span>
+              <input id="in-Fax" data-default="131.6" type="number" value="131.6" min="0.1" max="50000" step="5" disabled class="w-24 px-2 py-1 disabled:opacity-50" />
+              <span class="text-[11px] text-slate-500 font-mono">kN</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Buckling & Barrel Safety Factor Summary -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div id="card-buckling-sf" class="bg-[#0b0f17] border border-emerald-500/40 rounded-lg p-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Buckling SF</span>
+              <span id="badge-buck" class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">PASS</span>
+            </div>
+            <div id="out-SFbuck" class="font-mono text-xl font-bold text-emerald-400 mt-0.5">6.92</div>
+            <div class="text-[10px] font-mono text-slate-400 mt-1 flex justify-between">
+              <span>Crit F<sub>cr</sub>:</span>
+              <span id="out-Fcr" class="text-slate-200">910.4 kN</span>
+            </div>
+            <div class="text-[10px] font-mono text-slate-400 flex justify-between">
+              <span>Allow F<sub>all</sub>:</span>
+              <span id="out-Fallow" class="text-cyan-300">260.1 kN</span>
+            </div>
+          </div>
+
+          <div id="card-barrel-sf" class="bg-[#0b0f17] border border-emerald-500/40 rounded-lg p-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Barrel Yield SF</span>
+              <span id="badge-barrel" class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">PASS</span>
+            </div>
+            <div id="out-SFbarrel" class="font-mono text-xl font-bold text-emerald-400 mt-0.5">3.24</div>
+            <div class="text-[10px] font-mono text-slate-400 mt-1 flex justify-between">
+              <span>von Mises:</span>
+              <span id="out-svm" class="text-slate-200">109.6 MPa</span>
+            </div>
+            <div class="text-[10px] font-mono text-slate-400 flex justify-between">
+              <span>Hoop σ<sub>h</sub>:</span>
+              <span id="out-shoop" class="text-slate-200">99.8 MPa</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Detailed Mechanical Metrics -->
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-1.5 text-xs font-mono">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 font-sans mb-1">Slenderness & Stress Details</h3>
+          <div class="grid grid-cols-2 gap-x-4 gap-y-1">
+            <div class="flex justify-between border-b border-slate-700/60 pb-1">
+              <span class="text-slate-400 font-sans">Eff. Len L<sub>e</sub></span>
+              <span id="out-Le" class="text-slate-200">1050 mm</span>
+            </div>
+            <div class="flex justify-between border-b border-slate-700/60 pb-1">
+              <span class="text-slate-400 font-sans">Slenderness λ</span>
+              <span id="out-lambda" class="text-cyan-300">75.0</span>
+            </div>
+            <div class="flex justify-between border-b border-slate-700/60 pb-1">
+              <span class="text-slate-400 font-sans">Transition C<sub>c</sub></span>
+              <span id="out-lambdac" class="text-slate-200">79.9</span>
+            </div>
+            <div class="flex justify-between border-b border-slate-700/60 pb-1">
+              <span class="text-slate-400 font-sans">Euler F<sub>E</sub></span>
+              <span id="out-Feuler" class="text-slate-200">906.2 kN</span>
+            </div>
+            <div class="flex justify-between pt-0.5">
+              <span class="text-slate-400 font-sans">Rod Comp. σ</span>
+              <span id="out-srod" class="text-slate-200">53.4 MPa</span>
+            </div>
+            <div class="flex justify-between pt-0.5">
+              <span class="text-slate-400 font-sans">Rod Yield SF</span>
+              <span id="out-SFrod" class="text-emerald-400">12.17</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Buckling Curve SVG Chart -->
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-1.5">
+          <div class="flex justify-between items-center">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Johnson–Euler Buckling Curve</h3>
+            <span class="text-[10px] font-mono text-amber-400">● Operating Point</span>
+          </div>
+          <svg id="chart-buckling" viewBox="0 0 380 145" class="w-full h-36 bg-[#0b0f17] rounded border border-slate-700/80"></svg>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4 (SIDEBAR): REPORT CONTROLS ==================== -->
+      <section id="tab-report" class="tab-pane hidden space-y-3.5">
+        <div class="bg-[#1a2333] border border-emerald-500/30 rounded-lg p-3 space-y-2.5">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-emerald-400">PDF Report Actions</h2>
+          <p class="text-[11px] text-slate-300 leading-relaxed">
+            The A4 Engineering Calculation Report is displayed on the right. Edit project metadata directly on the sheet or click below to print / save as PDF.
+          </p>
+          <div class="flex flex-col gap-2 pt-1">
+            <button id="btn-sidebar-print" class="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition shadow-lg shadow-emerald-500/20">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+              Print / Save as PDF (A4)
+            </button>
+            <button id="btn-refresh-snap" class="w-full py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-medium transition">
+              Refresh 3D CAD Snapshot
+            </button>
+            <button id="btn-back-3d" class="w-full py-1.5 px-3 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-medium transition">
+              ← Back to 3D Workspace
+            </button>
+          </div>
+        </div>
+        <div class="bg-[#1a2333] border border-[#2a364d] rounded-lg p-3 space-y-1.5 text-[11px] text-slate-400">
+          <div class="font-semibold text-slate-200">Included in Report:</div>
+          <ul class="list-disc pl-4 space-y-1">
+            <li>Live 3D CAD Viewport Snapshot & Duty Badge</li>
+            <li>Input Summary with <span class="text-amber-400 font-semibold">Modified</span> vs Default tags</li>
+            <li>Full Symbolic Formulas + Live Substitutions</li>
+            <li>System Bulk Modulus & Natural Frequency</li>
+            <li id="rep-sidebar-mech-note">Euler/Johnson Buckling & Lamé Barrel Stress</li>
+          </ul>
+        </div>
+      </section>
+
+    </div>
+  </aside>
+
+  <!-- ==================== RIGHT 3D CAD VIEWPORT ==================== -->
+  <main id="cad-workspace" class="no-print flex-1 relative h-[48vh] lg:h-full bg-[#0b0f17] overflow-hidden">
+    <!-- Three.js Canvas Container -->
+    <div id="viewport-3d" class="w-full h-full cursor-grab active:cursor-grabbing"></div>
+
+    <!-- Top-Left Live Engineering HUD -->
+    <div class="hud-glass absolute top-3 left-3 rounded-lg px-3 py-2 pointer-events-none max-w-[275px] sm:max-w-xs">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="text-[10px] font-semibold uppercase tracking-widest text-slate-400">3D CAD Telemetry</span>
+        </div>
+        <span id="hud-mode-badge" class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">BOTH</span>
+      </div>
+      <div id="hud-dims" class="font-mono text-xs font-bold text-slate-100 mt-1">Ø100 / Ø56 × 800 mm</div>
+      <div class="grid grid-cols-3 gap-2 mt-1.5 pt-1.5 border-t border-slate-700/70 font-mono text-[10px]">
+        <div>
+          <div id="hud-f-lbl" class="text-slate-400">F_ext</div>
+          <div id="hud-fext" class="text-emerald-400 font-semibold">131.6 kN</div>
+        </div>
+        <div>
+          <div class="text-slate-400">K_eff</div>
+          <div id="hud-keff" class="text-cyan-400 font-semibold">1142 MPa</div>
+        </div>
+        <div>
+          <div id="hud-sf-lbl" class="text-slate-400">Buck SF</div>
+          <div id="hud-sf" class="text-emerald-400 font-semibold">6.92</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top-Right 3D Viewport Controls -->
+    <div class="absolute top-3 right-3 flex flex-wrap justify-end gap-1.5">
+      <button id="btn-cutaway" class="hud-glass px-2.5 py-1.5 rounded-lg text-xs font-medium text-cyan-300 border-cyan-500/50 hover:bg-slate-800/90 transition flex items-center gap-1.5">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg>
+        Cutaway: ON
+      </button>
+      <button id="btn-buckling" class="hud-glass px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800/90 transition flex items-center gap-1.5">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 12c4-6 12-6 16 0"/></svg>
+        Buckling: OFF
+      </button>
+      <button id="btn-reset-cam" class="hud-glass px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800/90 transition" title="Reset Camera">
+        Reset View
+      </button>
+    </div>
+
+    <!-- Bottom Stroke & Animation Control Bar -->
+    <div class="hud-glass absolute bottom-3 left-1/2 -translate-x-1/2 w-[92%] sm:w-[460px] rounded-xl px-3.5 py-2.5 flex items-center gap-3">
+      <button id="btn-play" class="w-8 h-8 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 flex items-center justify-center shrink-0 transition shadow-md shadow-cyan-500/25" title="Play/Pause Cycle">
+        <svg id="icon-play" class="w-4 h-4 ml-0.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        <svg id="icon-pause" class="w-4 h-4 hidden" fill="currentColor" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+      </button>
+      <div class="flex-1">
+        <div class="flex justify-between text-[11px] font-mono mb-1">
+          <span class="text-slate-300">Stroke Position</span>
+          <span id="lbl-stroke" class="text-cyan-300 font-semibold">50% (400 mm)</span>
+        </div>
+        <input id="in-stroke-pos" data-default="50" type="range" min="0" max="100" step="0.5" value="50" class="w-full" />
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== RIGHT PRINT-READY A4 REPORT WORKSPACE ==================== -->
+  <section id="report-workspace" class="hidden flex-1 h-[48vh] lg:h-full bg-[#0b0f17] overflow-y-auto p-4 sm:p-6 select-text">
+    <!-- Top Floating Action Bar (hidden on print) -->
+    <div class="no-print max-w-[820px] mx-auto mb-4 flex flex-wrap items-center justify-between gap-2">
+      <button id="btn-top-back-3d" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition">
+        ← Return to 3D Workspace
+      </button>
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-slate-400">A4 Print Preview</span>
+        <button id="btn-top-print" class="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition shadow">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          Print / Save PDF
+        </button>
+      </div>
+    </div>
+
+    <!-- A4 White-Paper Engineering Calculation Sheet -->
+    <article id="report-sheet" class="max-w-[820px] mx-auto bg-white text-slate-900 rounded-lg shadow-2xl border border-slate-300 p-6 sm:p-8 space-y-5 text-[12px] leading-snug">
+      <!-- Editable Report Header -->
+      <header class="border-b-2 border-slate-900 pb-3 flex flex-col sm:flex-row justify-between gap-3">
+        <div class="flex-1">
+          <div class="text-[10px] font-bold uppercase tracking-widest text-cyan-700">HydroCAD PRO — Engineering Calculation Sheet</div>
+          <input id="rep-project" type="text" value="Hydraulic Actuator Sizing & Verification" class="w-full text-lg font-bold text-slate-900 bg-slate-50 hover:bg-slate-100 focus:bg-white border border-slate-200 rounded px-1.5 py-0.5 mt-1" />
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-2 text-[11px]">
+            <label class="flex items-center gap-1">
+              <span class="text-slate-500 font-semibold">Tag:</span>
+              <input id="rep-tag" type="text" value="CYL-100-56-800" class="w-full font-mono bg-slate-50 border border-slate-200 rounded px-1 py-0.5 text-slate-800" />
+            </label>
+            <label class="flex items-center gap-1">
+              <span class="text-slate-500 font-semibold">By:</span>
+              <input id="rep-author" type="text" value="Engineering" class="w-full bg-slate-50 border border-slate-200 rounded px-1 py-0.5 text-slate-800" />
+            </label>
+            <label class="flex items-center gap-1">
+              <span class="text-slate-500 font-semibold">Rev:</span>
+              <input id="rep-rev" type="text" value="A" class="w-12 font-mono bg-slate-50 border border-slate-200 rounded px-1 py-0.5 text-slate-800" />
+            </label>
+          </div>
+        </div>
+        <div class="text-left sm:text-right shrink-0 flex flex-col justify-between">
+          <div>
+            <span id="rep-duty-badge" class="inline-block px-2.5 py-1 rounded text-[10px] font-bold uppercase tracking-wider bg-cyan-100 text-cyan-900 border border-cyan-300">
+              Duty: Both Directions
+            </span>
+          </div>
+          <div class="text-[11px] font-mono text-slate-600 mt-2">
+            <div>Date: <span id="rep-date">2026-12-30</span></div>
+            <div id="rep-geom-summary" class="font-bold text-slate-900">Ø100 / Ø56 × 800 mm</div>
+          </div>
+        </div>
+      </header>
+
+      <!-- 3D Snapshot & Executive KPI Summary -->
+      <div class="print-avoid-break grid grid-cols-1 sm:grid-cols-12 gap-4 items-center bg-slate-50 border border-slate-200 rounded-lg p-3">
+        <div class="sm:col-span-5">
+          <img id="rep-snapshot" alt="3D Hydraulic Cylinder Snapshot" class="w-full h-36 object-cover rounded border border-slate-300 bg-slate-900" />
+          <div class="text-[9px] text-center text-slate-500 mt-1 font-mono">3D Parametric CAD Snapshot (Live State)</div>
+        </div>
+        <div id="rep-kpi-grid" class="sm:col-span-7 grid grid-cols-2 gap-2">
+          <!-- Populated dynamically by buildReport() -->
+        </div>
+      </div>
+
+      <!-- SECTION 1: INPUT PARAMETERS SUMMARY -->
+      <div class="print-avoid-break">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1 mb-2">
+          1. Specified Input Parameters
+        </h3>
+        <table class="w-full border-collapse text-[11px]">
+          <thead>
+            <tr class="bg-slate-100 text-slate-700 border-y border-slate-300">
+              <th class="text-left py-1.5 px-2 font-semibold">Parameter</th>
+              <th class="text-center py-1.5 px-2 font-semibold">Symbol</th>
+              <th class="text-right py-1.5 px-2 font-semibold">Value</th>
+              <th class="text-left py-1.5 px-2 font-semibold">Unit</th>
+              <th class="text-center py-1.5 px-2 font-semibold">Status</th>
+            </tr>
+          </thead>
+          <tbody id="rep-inputs-body" class="divide-y divide-slate-200"></tbody>
+        </table>
+      </div>
+
+      <!-- SECTION 2: HYDRAULIC PERFORMANCE CALCULATIONS -->
+      <div>
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1 mb-2">
+          2. Hydraulic Performance Calculations
+        </h3>
+        <table class="w-full border-collapse text-[11px]">
+          <thead>
+            <tr class="bg-slate-100 text-slate-700 border-y border-slate-300">
+              <th class="text-left py-1.5 px-2 font-semibold w-[22%]">Parameter</th>
+              <th class="text-left py-1.5 px-2 font-semibold w-[28%]">Symbolic Formula</th>
+              <th class="text-left py-1.5 px-2 font-semibold w-[33%]">Substituted Values</th>
+              <th class="text-right py-1.5 px-2 font-semibold w-[17%]">Result</th>
+            </tr>
+          </thead>
+          <tbody id="rep-hyd-body" class="divide-y divide-slate-200"></tbody>
+        </table>
+      </div>
+
+      <!-- SECTION 3: SYSTEM BULK MODULUS & DYNAMICS -->
+      <div>
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1 mb-2">
+          3. System Bulk Modulus & Dynamic Stiffness
+        </h3>
+        <table class="w-full border-collapse text-[11px]">
+          <thead>
+            <tr class="bg-slate-100 text-slate-700 border-y border-slate-300">
+              <th class="text-left py-1.5 px-2 font-semibold w-[22%]">Parameter</th>
+              <th class="text-left py-1.5 px-2 font-semibold w-[28%]">Symbolic Formula</th>
+              <th class="text-left py-1.5 px-2 font-semibold w-[33%]">Substituted Values</th>
+              <th class="text-right py-1.5 px-2 font-semibold w-[17%]">Result</th>
+            </tr>
+          </thead>
+          <tbody id="rep-bulk-body" class="divide-y divide-slate-200"></tbody>
+        </table>
+      </div>
+
+      <!-- SECTION 4: MECHANICAL INTEGRITY & BUCKLING (ADAPTS TO MODE) -->
+      <div>
+        <h3 id="rep-mech-title" class="text-xs font-bold uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1 mb-2">
+          4. Mechanical Integrity & Buckling Analysis
+        </h3>
+        <table class="w-full border-collapse text-[11px]">
+          <thead>
+            <tr class="bg-slate-100 text-slate-700 border-y border-slate-300">
+              <th class="text-left py-1.5 px-2 font-semibold w-[22%]">Parameter</th>
+              <th class="text-left py-1.5 px-2 font-semibold w-[28%]">Symbolic Formula</th>
+              <th class="text-left py-1.5 px-2 font-semibold w-[33%]">Substituted Values</th>
+              <th class="text-right py-1.5 px-2 font-semibold w-[17%]">Result</th>
+            </tr>
+          </thead>
+          <tbody id="rep-mech-body" class="divide-y divide-slate-200"></tbody>
+        </table>
+      </div>
+
+      <!-- Report Footer -->
+      <footer class="border-t border-slate-300 pt-2 flex justify-between text-[9px] text-slate-500 font-mono">
+        <span>Generated by HydroCAD PRO — Engineering Calculation Suite</span>
+        <span>Verify all safety factors against applicable ISO / EN / ASME standards.</span>
+      </footer>
+    </article>
+  </section>
+
+  <!-- ==================== APPLICATION SCRIPT (THREE.JS + ENGINEERING ENGINE) ==================== -->
+  <script type="module" src="app.js"></script>
+</body>
+</html>
