@@ -18,6 +18,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
  *  12 Slip limit  1.8 for alternating load
  *  13 3D view     Compression cone aligned with the section cut and drawn on the cut face
  *  14 Torque      Set torque is the middle of the scatter band, not its top
+ *  15 Load intro  n per bolt: Auto (from load point), VDI Table 2, or Manual; low/high range
  * ============================================================================
  */
 
@@ -109,7 +110,12 @@ function getDefaultState() {
     Mx: 9500, My: -4500, Mz: 3200,
     xL: 0, yL: 0, zL: 110,
     distModel: "centroidal",
-    loadIntroN: 0.7,
+    // [FIX 15] load introduction factor n
+    nMode: "auto",            // 'auto' | 'table' | 'manual'
+    attW: 120, attD: 60,      // auto: footprint of the attached part, centred on (xL, yL)
+    svType: "SV1", ak: 0, lA: 0, // table
+    nSpread: 20,              // auto + table: +/- % on n (own margin, not from VDI)
+    nLow: 0.3, nHigh: 0.7,    // manual
     dynCycle: "pulsating",
 
     // Bolt Spec
@@ -332,6 +338,77 @@ function distributeLoads(bolts, geom, st) {
  *    opening, limiting size G, and temperature-dependent material properties.
  * ============================================================================
  */
+// [FIX 15] VDI 2230-1 Table 2. Rows: l_A/h = 0, 0.1, 0.2, >=0.3. Columns: a_k/h = 0, 0.1, 0.3, >=0.5.
+const N_LA = [0, 0.1, 0.2, 0.3];
+const N_AK = [0, 0.1, 0.3, 0.5];
+const N_TABLE = {
+  SV1: [[0.70, 0.55, 0.30, 0.13], [0.52, 0.41, 0.22, 0.10], [0.34, 0.28, 0.16, 0.07], [0.16, 0.14, 0.12, 0.04]],
+  SV2: [[0.57, 0.46, 0.30, 0.13], [0.44, 0.36, 0.21, 0.10], [0.30, 0.25, 0.16, 0.07], [0.16, 0.14, 0.12, 0.04]],
+  SV3: [[0.44, 0.37, 0.26, 0.12], [0.35, 0.30, 0.20, 0.09], [0.26, 0.23, 0.15, 0.07], [0.16, 0.14, 0.12, 0.04]],
+  SV4: [[0.42, 0.34, 0.25, 0.12], [0.33, 0.27, 0.16, 0.08], [0.23, 0.19, 0.12, 0.06], [0.14, 0.13, 0.10, 0.03]],
+  SV5: [[0.30, 0.25, 0.22, 0.10], [0.24, 0.21, 0.15, 0.07], [0.19, 0.17, 0.12, 0.06], [0.14, 0.13, 0.10, 0.03]],
+  SV6: [[0.15, 0.14, 0.14, 0.07], [0.13, 0.12, 0.10, 0.06], [0.11, 0.11, 0.09, 0.06], [0.10, 0.10, 0.08, 0.03]]
+};
+const SV_INFO = {
+  SV1: "Upper load at the top face, lower load at the bottom face",
+  SV2: "Upper load a little below the top face, lower load at the bottom face",
+  SV3: "Both loads a little inside the outer faces",
+  SV4: "Upper load just above mid-height, lower load at the bottom face",
+  SV5: "Upper load just above mid-height, lower load a little above the bottom face",
+  SV6: "Both loads right next to the interface"
+};
+const svAllowed = (sv, jointType) => jointType !== "EV" || ["SV1", "SV2", "SV4"].includes(sv);
+
+function interpolateN(sv, akh, lah) {
+  const locate = (grid, v) => {
+    const x = Math.max(0, Math.min(grid[grid.length - 1], v));
+    let i = 0;
+    while (i < grid.length - 2 && x > grid[i + 1]) i++;
+    return [i, (x - grid[i]) / (grid[i + 1] - grid[i])];
+  };
+  const [i, u] = locate(N_LA, lah), [j, v] = locate(N_AK, akh);
+  const T = N_TABLE[sv];
+  return (1 - u) * ((1 - v) * T[i][j] + v * T[i][j + 1]) + u * ((1 - v) * T[i + 1][j] + v * T[i + 1][j + 1]);
+}
+
+function computeLoadIntro(bl, st, h) {
+  const th = ISO_THREADS[st.boltSize];
+  const num = v => Math.max(0, Number(v) || 0);
+  const clamp01 = v => Math.max(0, Math.min(1, v));
+  const moduli = st.layers.map(l => l.E);
+  if (st.jointType === "EV") moduli.push((MATERIALS[st.evMat] || MATERIALS.S355J2).E);
+  const mixedE = Math.max(...moduli) / Math.min(...moduli) > 1.05;
+
+  if (st.nMode === "manual") {
+    const a = clamp01(num(st.nLow)), b = clamp01(num(st.nHigh));
+    return { mode: "manual", sv: null, ak: null, lA: null, h, n: (a + b) / 2, nLo: Math.min(a, b), nHi: Math.max(a, b), mixedE, covered: false, far: false, deep: false };
+  }
+
+  let sv = svAllowed(st.svType, st.jointType) ? st.svType : "SV1";
+  let ak = num(st.ak), lA = num(st.lA), covered = false, deep = false;
+  if (st.nMode === "auto") {
+    // ASSUMPTIONS: the load enters through a rectangular part centred on (xL, yL); the lower side is
+    // supported at the bottom face; l_A = 0. At or above the plate top -> SV1. Inside the stack, the
+    // depth picks SV1 / SV2 / SV4 (the limits 10 % and 35 % of the stack are our own choice).
+    const plates = st.layers.map(l => Math.max(1, Number(l.h) || 1));
+    const stack = plates.reduce((a, b) => a + b, 0);
+    const toInterface = st.jointType === "EV" ? stack : stack - plates[plates.length - 1];
+    const zTop = LOAD_HEIGHT_FROM_PLATE_TOP ? st.zL : st.zL - toInterface;
+    const depth = Math.max(0, -zTop) / stack;
+    sv = depth <= 0.1 ? "SV1" : depth <= 0.35 ? "SV2" : "SV4";
+    deep = depth > 0.5;
+    const dx = Math.max(0, Math.abs(bl.x - st.xL) - num(st.attW) / 2);
+    const dy = Math.max(0, Math.abs(bl.y - st.yL) - num(st.attD) / 2);
+    const edge = Math.hypot(dx, dy);
+    covered = edge < th.s / Math.sqrt(3);
+    ak = Math.max(0, edge - th.dw / 2);
+    lA = 0;
+  }
+  const n = interpolateN(sv, ak / h, lA / h);
+  const spread = Math.min(100, num(st.nSpread)) / 100;
+  return { mode: st.nMode, sv, ak, lA, h, n, nLo: clamp01(n * (1 - spread)), nHi: clamp01(n * (1 + spread)), mixedE, covered, far: ak / h > 0.5, deep };
+}
+
 function calculateVDI2230ForBolt(bl, geom, st) {
   const th = ISO_THREADS[st.boltSize];
   // [FIX 07] size-dependent minimum strengths
@@ -412,14 +489,18 @@ function calculateVDI2230ForBolt(bl, geom, st) {
   }
 
   const Phi_K = delta_P / (delta_S + delta_P);
-  const nIntro = Math.max(0.1, Math.min(1.0, Number(st.loadIntroN) || 0.7));
-  const Phi_n = nIntro * Phi_K;
+  // [FIX 15] n is checked as a range: the bolt (yield, bearing, fatigue) at n high,
+  //          the clamp force (slip, gapping) at n low. The diagram shows the nominal n.
+  const intro = computeLoadIntro(bl, st, lK);
+  const Phi_n = intro.n * Phi_K;
+  const Phi_hi = intro.nHi * Phi_K;
+  const Phi_lo = intro.nLo * Phi_K;
   const F_SA = Phi_n * FA_N;
   const F_PA = (1 - Phi_n) * FA_N;
   // [FIX 02] cycle limits
-  const F_SA_hi = Phi_n * FA_hi;
-  const F_SA_lo = Phi_n * FA_lo;
-  const F_PA_hi = (1 - Phi_n) * FA_hi;
+  const F_SA_hi = Phi_hi * FA_hi;
+  const F_SA_lo = Phi_hi * FA_lo;
+  const F_PA_hi = (1 - Phi_lo) * FA_hi;
 
   // R4: Embedding Loss & Thermal Preload Shift
   const nInterfaces = st.layers.length - 1 + (st.useWasher ? (st.jointType === "SV" ? 2 : 1) : 0);
@@ -561,7 +642,7 @@ function calculateVDI2230ForBolt(bl, geom, st) {
     geom: { d, p, d2, d3, ds, As, Ad, dw, dh, DA, DA_Gr, lK, platesThick, washerThick, ls, lGew, tanPhi, coneCase, w },
     R1: { alphaA },
     R2: { FK_erf: FK_erf / 1000 },
-    R3: { delta_S, delta_P, Phi_K, Phi_n, F_SA: F_SA / 1000, F_PA: F_PA / 1000 },
+    R3: { delta_S, delta_P, Phi_K, Phi_n, intro, F_SA: F_SA / 1000, F_PA: F_PA / 1000 },
     R4: { fz_um, F_Z: F_Z / 1000, dF_Vth: dF_Vth / 1000 },
     R56: { F_Mmin: F_Mmin / 1000, F_Mmax: F_Mmax / 1000, F_KRmin: F_KRmin / 1000, isGapping },
     R7: { F_Mzul: F_Mzul / 1000, util, F_M: F_M / 1000 },
@@ -866,6 +947,15 @@ function rebuild3DScene() {
     line.computeLineDistances();
     assemblyGroup.add(line);
 
+    // [FIX 15] footprint of the attached part (auto mode)
+    if (state.nMode === "auto" && state.attW > 0 && state.attD > 0) {
+      const fpGeo = new THREE.BoxGeometry(state.attW, 3, state.attD);
+      const fp = new THREE.Mesh(fpGeo, new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.35, depthWrite: false }));
+      fp.add(new THREE.LineSegments(new THREE.EdgesGeometry(fpGeo), new THREE.LineBasicMaterial({ color: 0xd8b4fe })));
+      fp.position.set(state.xL, platesH + 1.6, -state.yL);
+      assemblyGroup.add(fp);
+    }
+
     const extLen = 55;
     if (Math.abs(state.Fx) > 0.1) assemblyGroup.add(new THREE.ArrowHelper(new THREE.Vector3(Math.sign(state.Fx), 0, 0), lp, extLen, 0xc084fc, 12, 6));
     if (Math.abs(state.Fy) > 0.1) assemblyGroup.add(new THREE.ArrowHelper(new THREE.Vector3(0, 0, -Math.sign(state.Fy)), lp, extLen, 0xc084fc, 12, 6));
@@ -1146,6 +1236,77 @@ function renderJointDiagramSVG(res) {
   document.getElementById("diag-phi-badge").textContent = `Φ_n = ${fmt(res.R3.Phi_n, 3)}`;
 }
 
+// [FIX 15] Own schematic sketches of the six joint types. Cyan = upper load, amber = lower load.
+function svLevels(sv, isEV, top, h) {
+  const arm = h * 0.135, half = top + h / 2, bottom = top + h;
+  const upper = { SV1: top, SV2: top + h * 0.17, SV3: top + h * 0.17 }[sv] ?? half - arm;
+  const lower = isEV ? null : { SV3: bottom - h * 0.17 - arm, SV5: bottom - h * 0.17 - arm, SV6: half }[sv] ?? bottom - arm;
+  return { arm, upper, lower };
+}
+function svArrow(x, y, dir, len, color) {
+  const tip = y + dir * len;
+  return `<line x1="${x}" y1="${y}" x2="${x}" y2="${tip - dir * 3}" stroke="${color}" stroke-width="1.6"/><polygon points="${x - 3},${tip - dir * 4.5} ${x + 3},${tip - dir * 4.5} ${x},${tip}" fill="${color}"/>`;
+}
+// g: cx, top, h, body (half width), head (half width), reach (arrow offset from the body edge)
+function drawSV(sv, isEV, g) {
+  const { cx, top, h, body, head, reach } = g;
+  const { arm, upper, lower } = svLevels(sv, isEV, top, h);
+  const bottom = top + h, bolt = head * 0.5, k = head * 0.6;
+  const cU = "#22d3ee", cL = "#fbbf24", ln = 'stroke="#64748b" stroke-width="0.8"';
+  const iface = isEV ? bottom : top + h / 2;
+  const armLen = reach + 5;
+  let o = `<rect x="${cx - body}" y="${top}" width="${2 * body}" height="${h}" fill="#334155" ${ln}/>`;
+  if (isEV) o += `<rect x="${cx - body - armLen}" y="${bottom}" width="${2 * (body + armLen)}" height="${h * 0.6}" fill="#1e293b" ${ln}/>`;
+  [-1, 1].forEach(d => {
+    const x = d < 0 ? cx - body - armLen : cx + body, ax = cx + d * (body + reach);
+    o += `<rect x="${x}" y="${upper}" width="${armLen}" height="${arm}" fill="#155e75" stroke="${cU}" stroke-width="0.8"/>` + svArrow(ax, upper, -1, g.arrow, cU);
+    if (lower !== null) o += `<rect x="${x}" y="${lower}" width="${armLen}" height="${arm}" fill="#78350f" stroke="${cL}" stroke-width="0.8"/>` + svArrow(ax, lower + arm, 1, g.arrow, cL);
+    else o += svArrow(ax, bottom + h * 0.6, 1, g.arrow, cL);
+  });
+  o += `<rect x="${cx - bolt}" y="${top}" width="${2 * bolt}" height="${isEV ? h * 1.42 : h}" fill="#94a3b8"/>`;
+  o += `<rect x="${cx - head}" y="${top - k}" width="${2 * head}" height="${k}" fill="#cbd5e1"/>`;
+  if (!isEV) o += `<rect x="${cx - head}" y="${bottom}" width="${2 * head}" height="${k}" fill="#cbd5e1"/>`;
+  [-1, 1].forEach(d => {
+    o += `<line x1="${cx + d * bolt}" y1="${iface}" x2="${cx + d * body}" y2="${iface}" stroke="#f8fafc" stroke-width="1" stroke-dasharray="2.5,1.5"/>`;
+  });
+  return o;
+}
+
+function renderLoadIntroUI(active) {
+  const it = active.R3.intro, isEV = state.jointType === "EV";
+  document.getElementById("readout-n").textContent = `n = ${fmt(it.n, 2)}`;
+  document.getElementById("n-result").innerHTML = `
+    <div class="flex justify-between"><span>Bolt #${active.bl.id}${it.sv ? ` &middot; ${it.sv}` : ""}</span><span class="text-cyan-300 font-bold">n = ${fmt(it.n, 2)}</span></div>
+    ${it.sv ? `<div class="flex justify-between"><span>a_k = ${fmt(it.ak, 1)} mm, h = ${fmt(it.h, 1)} mm</span><span>a_k/h = ${fmt(it.ak / it.h, 2)}</span></div>` : ""}
+    <div class="flex justify-between"><span>Slip, gapping use n low</span><span>${fmt(it.nLo, 2)}</span></div>
+    <div class="flex justify-between"><span>Yield, bearing, fatigue use n high</span><span>${fmt(it.nHi, 2)}</span></div>`;
+
+  if (state.nMode === "table") {
+    document.getElementById("sv-picker").innerHTML = Object.keys(N_TABLE).map(sv => {
+      const ok = svAllowed(sv, state.jointType), sel = ok && sv === it.sv;
+      const cls = sel ? "border-cyan-400 bg-cyan-500/15" : ok ? "border-slate-700 bg-slate-950 hover:border-slate-500" : "border-slate-800 bg-slate-950 opacity-30 cursor-not-allowed";
+      return `<button type="button" data-sv="${sv}" ${ok ? "" : "disabled"} aria-pressed="${sel}" title="${SV_INFO[sv]}" class="rounded border p-1 transition ${cls}">
+        <svg viewBox="0 0 100 92" class="w-full" aria-hidden="true">${drawSV(sv, isEV, { cx: 50, top: 20, h: isEV ? 36 : 52, body: 21, head: 11, reach: 16, arrow: 11 })}</svg>
+        <div class="flex justify-between text-[10px] font-mono-num"><b class="text-slate-100">${sv}</b><span class="text-cyan-300">${ok ? fmt(interpolateN(sv, it.ak / it.h, it.lA / it.h), 2) : "n/a"}</span></div>
+      </button>`;
+    }).join("");
+  }
+
+  const box = document.getElementById("n-detail");
+  box.classList.toggle("hidden", !it.sv);
+  if (!it.sv) return;
+  const g = { cx: 125, top: 40, h: isEV ? 58 : 84, body: 48, head: 20, reach: 34, arrow: 14 };
+  const { upper } = svLevels(it.sv, isEV, g.top, g.h);
+  const xHead = g.cx + g.head, xBody = g.cx + g.body, xLoad = xBody + g.reach, bottom = g.top + g.h;
+  const dim = (x1, x2, y, label) => `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="#e2e8f0" stroke-width="0.9"/><line x1="${x1}" y1="${y - 3}" x2="${x1}" y2="${y + 3}" stroke="#e2e8f0"/><line x1="${x2}" y1="${y - 3}" x2="${x2}" y2="${y + 3}" stroke="#e2e8f0"/><text x="${(x1 + x2) / 2}" y="${y - 4}" text-anchor="middle" font-size="9" fill="#f8fafc">${label}</text>`;
+  const ext = (x, y2) => `<line x1="${x}" y1="14" x2="${x}" y2="${y2}" stroke="#94a3b8" stroke-width="0.5" stroke-dasharray="2,2"/>`;
+  document.getElementById("svg-n-detail").innerHTML = drawSV(it.sv, isEV, g)
+    + ext(xHead, g.top) + ext(xBody, upper) + ext(xLoad, upper - g.arrow)
+    + dim(xHead, xBody, 14, "a_k") + dim(xBody, xLoad, 14, "l_A")
+    + `<line x1="22" y1="${g.top}" x2="22" y2="${bottom}" stroke="#e2e8f0" stroke-width="0.9"/><line x1="19" y1="${g.top}" x2="25" y2="${g.top}" stroke="#e2e8f0"/><line x1="19" y1="${bottom}" x2="25" y2="${bottom}" stroke="#e2e8f0"/><text x="13" y="${(g.top + bottom) / 2 + 3}" text-anchor="middle" font-size="9" fill="#f8fafc">h</text>`;
+  document.getElementById("n-detail-text").textContent = isEV ? SV_INFO[it.sv].replace("lower load at the bottom face", "lower load through the tapped part") : SV_INFO[it.sv];
+}
+
 function renderAll() {
   if (!lastResults) return;
   const { bolts, geom, dist, boltResults, criticalIdx } = lastResults;
@@ -1217,6 +1378,12 @@ function renderAll() {
   if (state.jointType === "EV" && !active.R11.evPass) warns.push(`Tapped engagement m_eff = ${fmt(active.R11.m_eff, 1)} mm < required m_eff,min = ${fmt(active.R11.m_eff_min, 1)} mm.`);
   // [FIX 03] [FIX 11] [FIX 09] additional warnings
   if (!dist.momentOK) warns.push("The bolt pattern cannot resist part of the applied moment. Results are not valid.");
+  // [FIX 15] limits of the load introduction estimate
+  const introIds = key => boltResults.filter(r => r.R3.intro[key]).map(r => `#${r.bl.id}`).join(", ");
+  if (state.nMode !== "manual" && active.R3.intro.mixedE) warns.push("The plates have different stiffness, so the VDI table for n does not apply. Use Manual for n.");
+  if (introIds("covered")) warns.push(`The attached part overlaps the head of Bolt(s) ${introIds("covered")}. Check its size and position.`);
+  if (introIds("deep")) warns.push("The load point is below mid-height of the plates. Auto cannot place it, so choose the joint type yourself.");
+  if (introIds("far")) warns.push(`The load enters far from Bolt(s) ${introIds("far")} (a_k/h > 0.5). Plate bending and prying are likely there and are not calculated.`);
   const shearFail = boltResults.filter(r => !r.checks.shear).map(r => `#${r.bl.id}`);
   if (shearFail.length) warns.push(`Bolt shear safety S_A < 1.1 at Bolt(s) ${shearFail.join(", ")}.`);
   const bearFail = boltResults.filter(r => !r.checks.SP).map(r => `#${r.bl.id}`);
@@ -1244,6 +1411,7 @@ function renderAll() {
         <td class="py-1.5 px-2 text-right ${r.bl.FA >= 0 ? 'text-rose-300' : 'text-blue-300'}">${fmt(r.bl.FA, 1)}</td>
         <td class="py-1.5 px-2 text-right text-amber-300">${fmt(r.bl.FQ, 1)}</td>
         <td class="py-1.5 px-2 text-right text-slate-200">${fmt(r.R56.F_Mmax, 1)}</td>
+        <td class="py-1.5 px-2 text-right text-cyan-300">${fmt(r.R3.intro.n, 2)}</td>
         <td class="py-1.5 px-2 text-right ${r.checks.SF ? 'text-emerald-400' : 'text-rose-400 font-bold'}">${fmt(r.R8.S_F, 2)}</td>
         <td class="py-1.5 px-2 text-right ${r.checks.SD ? 'text-emerald-400' : 'text-rose-400 font-bold'}">${r.R9.S_D > 50 ? '>50' : fmt(r.R9.S_D, 2)}</td>
         <td class="py-1.5 px-2 text-right ${r.checks.SP ? 'text-emerald-400' : 'text-rose-400 font-bold'}">${fmt(r.R10.S_P, 2)}</td>
@@ -1264,7 +1432,7 @@ function renderAll() {
   const r = active;
   const steps = [
     { c: "R1–R2", t: "Tightening & Min Clamp", rows: [["α_A", fmt(r.R1.alphaA, 2)], ["F_K,erf", `${fmt(r.R2.FK_erf, 2)} kN`]] },
-    { c: "R3", t: "Resiliences & Φ_n", rows: [["δ_S", `${fmtSci(r.R3.delta_S)} mm/N`], ["δ_P", `${fmtSci(r.R3.delta_P)} mm/N`], ["Φ_K / Φ_n", `${fmt(r.R3.Phi_K, 3)} / ${fmt(r.R3.Phi_n, 3)}`]] },
+    { c: "R3", t: "Resiliences & Φ_n", rows: [["δ_S", `${fmtSci(r.R3.delta_S)} mm/N`], ["δ_P", `${fmtSci(r.R3.delta_P)} mm/N`], ["Φ_K / Φ_n", `${fmt(r.R3.Phi_K, 3)} / ${fmt(r.R3.Phi_n, 3)}`], ["n low / mid / high", `${fmt(r.R3.intro.nLo, 2)} / ${fmt(r.R3.intro.n, 2)} / ${fmt(r.R3.intro.nHi, 2)}`], ["n source", r.R3.intro.sv ? `${r.R3.intro.sv}, a_k/h ${fmt(r.R3.intro.ak / r.R3.intro.h, 2)}` : "Manual"]] },
     { c: "R4", t: "Embedding & Thermal", rows: [["f_Z / F_Z", `${fmt(r.R4.fz_um, 1)} µm / ${fmt(r.R4.F_Z, 2)} kN`], ["ΔF_V,th", `${fmt(r.R4.dF_Vth, 2)} kN`]] },
     { c: "R5–R6", t: "Preload Window", rows: [["F_M,min", `${fmt(r.R56.F_Mmin, 2)} kN`], ["F_M,max", `${fmt(r.R56.F_Mmax, 2)} kN`], ["F_KR,min", `${fmt(r.R56.F_KRmin, 2)} kN`]] },
     { c: "R7–R8", t: "Assembly & Yield", rows: [["F_M = F_M,zul", `${fmt(r.R7.F_Mzul, 2)} kN`], ["σ_red,B", `${fmt(r.R8.sigma_redB, 1)} MPa`], ["S_F", fmt(r.R8.S_F, 2)]] },
@@ -1284,6 +1452,7 @@ function renderAll() {
     </div>
   `).join("");
 
+  renderLoadIntroUI(active);
   renderJointDiagramSVG(active);
   rebuild3DScene();
 }
@@ -1394,7 +1563,7 @@ function renderCustomBoltsUI() {
 function syncInputsFromState() {
   const ids = [
     "nx","ny","px","py","ncirc","pcd","startAngle","plateW","plateD",
-    "Fx","Fy","Fz","Mx","My","Mz","xL","yL","zL","distModel","loadIntroN","dynCycle",
+    "Fx","Fy","Fz","Mx","My","Mz","xL","yL","zL","distModel","dynCycle","nMode","attW","attD","ak","lA","nSpread","nLow","nHigh",
     "boltSize","propClass","jointType","ls","meff","evMat",
     "alphaPreset","alphaA","muG","muK","muT","Rz","dT","FKseal","SFmin","SDmin","SPmin","SGmin"
   ];
@@ -1419,6 +1588,10 @@ function syncInputsFromState() {
         : "pattern-mode-btn py-1.5 text-[11px] font-semibold rounded border bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200";
     }
   });
+  ["auto", "table", "manual"].forEach(m => {
+    document.getElementById(`panel-n-${m}`).classList.toggle("hidden", state.nMode !== m);
+  });
+  document.getElementById("panel-n-shared").classList.toggle("hidden", state.nMode === "manual");
   document.getElementById("panel-ev-options").classList.toggle("hidden", state.jointType !== "EV");
 
   renderLayersUI();
@@ -1444,7 +1617,7 @@ function initApp() {
   // Numeric inputs
   const numKeys = [
     "nx","ny","px","py","ncirc","pcd","startAngle","plateW","plateD",
-    "Fx","Fy","Fz","Mx","My","Mz","xL","yL","zL","loadIntroN","ls","meff",
+    "Fx","Fy","Fz","Mx","My","Mz","xL","yL","zL","attW","attD","ak","lA","nSpread","nLow","nHigh","ls","meff",
     "alphaA","muG","muK","muT","Rz","dT","FKseal","SFmin","SDmin","SPmin","SGmin"
   ];
   numKeys.forEach(k => {
@@ -1453,15 +1626,35 @@ function initApp() {
   });
 
   // Select inputs
-  ["distModel","dynCycle","boltSize","propClass","jointType","evMat","alphaPreset"].forEach(k => {
+  ["distModel","dynCycle","nMode","boltSize","propClass","jointType","evMat","alphaPreset"].forEach(k => {
     const el = document.getElementById(`in-${k}`);
     if (el) el.addEventListener("change", () => {
+      // [FIX 15] start table / manual from what the selected bolt uses now
+      if (k === "nMode" && lastResults) {
+        const cur = (lastResults.boltResults[state.selectedBoltIdx] || lastResults.boltResults[0]).R3.intro;
+        if (el.value === "table" && cur.mode === "auto") {
+          state.svType = cur.sv; state.ak = Math.round(cur.ak * 10) / 10; state.lA = 0;
+        } else if (el.value === "manual") {
+          state.nLow = Math.round(cur.nLo * 100) / 100; state.nHigh = Math.round(cur.nHi * 100) / 100;
+        }
+      }
       state[k] = el.value;
+      if (k === "jointType" && !svAllowed(state.svType, el.value)) {
+        state.svType = "SV1";
+        showToast("Tapped joints use SV1, SV2 or SV4. Switched to SV1.", "info");
+      }
       if (k === "boltSize") state.meff = Math.round(ISO_THREADS[el.value].d * 1.5);
       if (k === "alphaPreset" && el.value !== "custom") state.alphaA = Number(el.value);
       syncInputsFromState();
       runCalculation();
     });
+  });
+
+  document.getElementById("sv-picker").addEventListener("click", e => {
+    const btn = e.target.closest("[data-sv]");
+    if (!btn || btn.disabled) return;
+    state.svType = btn.dataset.sv;
+    runCalculation();
   });
 
   document.getElementById("in-autoFootprint").addEventListener("change", e => {

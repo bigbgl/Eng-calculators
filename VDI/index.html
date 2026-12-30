@@ -62,8 +62,8 @@
       display: block;
       font-size: 0.65rem;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
+      text-transform: none; /* capitals turned the micro sign into M */
+      letter-spacing: 0.02em;
       color: #94a3b8;
       margin-bottom: 0.18rem;
     }
@@ -269,7 +269,7 @@
           </div>
 
           <div class="bg-slate-950/70 p-2 rounded border border-slate-800">
-            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Load Application Point (mm)</div>
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Load Application Point <span class="normal-case">(mm)</span></div>
             <div class="grid grid-cols-3 gap-2">
               <div><label class="cae-label">x_L</label><input id="in-xL" type="number" step="5" class="cae-input"></div>
               <div><label class="cae-label">y_L</label><input id="in-yL" type="number" step="5" class="cae-input"></div>
@@ -285,11 +285,7 @@
             </select>
           </div>
 
-          <div class="grid grid-cols-2 gap-2">
-            <div>
-              <label class="cae-label">Load Intro Factor n</label>
-              <input id="in-loadIntroN" type="number" min="0.1" max="1.0" step="0.05" class="cae-input">
-            </div>
+          <div>
             <div>
               <label class="cae-label">Cyclic Load (R9)</label>
               <select id="in-dynCycle" class="cae-select">
@@ -302,10 +298,53 @@
         </div>
       </details>
 
-      <!-- 3. BOLT & THREAD SPECIFICATION -->
+      <!-- 3. LOAD INTRODUCTION FACTOR -->
       <details class="cae-section" open>
         <summary>
-          <span>3. Bolt &amp; Thread Spec (ISO)</span>
+          <span>3. Load Introduction <span class="normal-case">(n)</span></span>
+          <div class="flex items-center gap-2">
+            <span id="readout-n" class="normal-case font-mono-num text-[10px] text-cyan-400">n = 0.00</span>
+            <svg class="w-3.5 h-3.5 chev text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </div>
+        </summary>
+        <div class="p-3 space-y-2.5">
+          <div>
+            <label class="cae-label" for="in-nMode">How to get n</label>
+            <select id="in-nMode" class="cae-select">
+              <option value="auto">Auto, from the load point</option>
+              <option value="table">Choose joint type (VDI table)</option>
+              <option value="manual">Manual entry</option>
+            </select>
+          </div>
+
+          <div id="panel-n-auto" class="space-y-2">
+            <p class="text-[11px] text-slate-400">Size of the part that carries the load where it meets the plate, centred on x_L, y_L. Shown in purple in the 3D view.</p>
+            <div class="grid grid-cols-2 gap-2"><div><label class="cae-label" for="in-attW">Part width x (mm)</label><input id="in-attW" type="number" min="0" step="5" class="cae-input"></div><div><label class="cae-label" for="in-attD">Part depth y (mm)</label><input id="in-attD" type="number" min="0" step="5" class="cae-input"></div></div>
+          </div>
+
+          <div id="panel-n-table" class="hidden space-y-2">
+            <div id="sv-picker" class="grid grid-cols-3 gap-1.5"></div>
+            <div class="grid grid-cols-2 gap-2"><div><label class="cae-label" for="in-ak">a_k (mm)</label><input id="in-ak" type="number" min="0" step="1" class="cae-input"></div><div><label class="cae-label" for="in-lA">l_A (mm)</label><input id="in-lA" type="number" min="0" step="1" class="cae-input"></div></div>
+          </div>
+
+          <div id="panel-n-manual" class="hidden grid grid-cols-2 gap-2"><div><label class="cae-label" for="in-nLow">n low</label><input id="in-nLow" type="number" min="0" max="1" step="0.05" class="cae-input"></div><div><label class="cae-label" for="in-nHigh">n high</label><input id="in-nHigh" type="number" min="0" max="1" step="0.05" class="cae-input"></div></div>
+
+          <div id="panel-n-shared"><div><label class="cae-label" for="in-nSpread">Uncertainty on n (± %)</label><input id="in-nSpread" type="number" min="0" max="100" step="5" class="cae-input"></div></div>
+
+          <div id="n-detail" class="bg-slate-950/70 rounded border border-slate-800 p-2">
+            <svg id="svg-n-detail" viewBox="0 0 250 158" class="w-full" role="img" aria-label="Sketch of the joint type with a_k, l_A and h"></svg>
+            <p id="n-detail-text" class="text-[11px] text-slate-300"></p>
+            <p class="text-[10px] text-slate-500 mt-1">Cyan: upper load. Amber: lower load. Dashed: interface. Not to scale.</p>
+          </div>
+
+          <div id="n-result" class="bg-slate-950/70 rounded border border-slate-800 p-2 space-y-0.5 text-[10px] font-mono-num text-slate-300"></div>
+        </div>
+      </details>
+
+      <!-- 4. BOLT & THREAD SPECIFICATION -->
+      <details class="cae-section" open>
+        <summary>
+          <span>4. Bolt &amp; Thread Spec (ISO)</span>
           <svg class="w-3.5 h-3.5 chev text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
         </summary>
         <div class="p-3 space-y-2.5">
@@ -361,12 +400,12 @@
         </div>
       </details>
 
-      <!-- 4. CLAMPED PLATE STACK -->
+      <!-- 5. CLAMPED PLATE STACK -->
       <details class="cae-section" open>
         <summary>
-          <span>4. Clamped Plate Stack</span>
+          <span>5. Clamped Plate Stack</span>
           <div class="flex items-center gap-2">
-            <span id="readout-lK" class="font-mono-num text-[10px] text-cyan-400">l_K = 40 mm</span>
+            <span id="readout-lK" class="normal-case font-mono-num text-[10px] text-cyan-400">l_K = 40 mm</span>
             <svg class="w-3.5 h-3.5 chev text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
           </div>
         </summary>
@@ -378,10 +417,10 @@
         </div>
       </details>
 
-      <!-- 5. ASSEMBLY, FRICTION & THERMAL -->
+      <!-- 6. ASSEMBLY, FRICTION & THERMAL -->
       <details class="cae-section">
         <summary>
-          <span>5. Assembly, Friction &amp; Thermal</span>
+          <span>6. Assembly, Friction &amp; Thermal</span>
           <svg class="w-3.5 h-3.5 chev text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
         </summary>
         <div class="p-3 space-y-2.5">
@@ -579,13 +618,14 @@
           </div>
           <div class="overflow-x-auto max-h-[265px] overflow-y-auto">
             <table class="w-full text-[11px] text-left border-collapse">
-              <thead class="bg-slate-950 text-slate-400 sticky top-0 z-10 text-[10px] uppercase">
+              <thead class="bg-slate-950 text-slate-400 sticky top-0 z-10 text-[10px]">
                 <tr>
                   <th class="py-2 px-2.5">Bolt</th>
                   <th class="py-2 px-2">(x, y)</th>
                   <th class="py-2 px-2 text-right">F_A (kN)</th>
                   <th class="py-2 px-2 text-right">F_Q (kN)</th>
                   <th class="py-2 px-2 text-right" title="Preload this bolt requires, including scatter">F_M,req</th>
+                  <th class="py-2 px-2 text-right" title="Load introduction factor">n</th>
                   <th class="py-2 px-2 text-right">S_F</th>
                   <th class="py-2 px-2 text-right">S_D</th>
                   <th class="py-2 px-2 text-right">S_P</th>
